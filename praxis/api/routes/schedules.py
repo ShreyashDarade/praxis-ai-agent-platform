@@ -326,3 +326,4 @@ async def delete_schedule(
             return {"id": schedule_id, "deleted": True}
     finally:
         await store.dispose()
+
