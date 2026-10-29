@@ -479,3 +479,4 @@ class Settings(BaseSettings):
             "to OpenAI."
         ),
     )
+
