@@ -92,3 +92,4 @@ async def call_with_retry(
         attempts=max_attempts,
         detail=str(last_error),
     )
+
