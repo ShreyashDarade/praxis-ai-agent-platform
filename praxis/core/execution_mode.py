@@ -111,3 +111,4 @@ class MutationNotPermittedError(PermissionError):
         super().__init__(message)
         self.mode = mode
         self.skill_name = skill_name
+
