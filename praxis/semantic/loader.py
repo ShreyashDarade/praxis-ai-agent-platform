@@ -213,3 +213,4 @@ def layer_to_dict(layer: SemanticLayer) -> dict[str, Any]:
         "joins": [j.to_dict() for j in layer.joins()],
         "glossary": [t.to_dict() for t in layer.glossary()],
     }
+
