@@ -264,3 +264,4 @@ class LLMCatalogue:
 
         await self._cache.set(cache_key.value, text, ttl_seconds=self._cache_ttl_seconds)
         return text
+
