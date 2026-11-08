@@ -91,4 +91,3 @@ class PostgresConnector(Connector):
             return HealthStatus(name=self.name, healthy=True)
         except Exception as exc:  # noqa: BLE001 - a health check must never raise
             return HealthStatus(name=self.name, healthy=False, detail=describe_exception(exc))
-

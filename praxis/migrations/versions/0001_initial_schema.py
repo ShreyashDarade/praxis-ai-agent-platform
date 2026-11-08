@@ -89,3 +89,4 @@ def downgrade() -> None:
     op.drop_table("skills")
     op.drop_table("attachments")
     op.drop_table("tasks")
+
