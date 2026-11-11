@@ -100,3 +100,4 @@ class TaskEventBus:
 # Orchestrator singleton (`praxis.api.main._get_orchestrator`) must
 # genuinely share the one instance, not each get their own.
 task_event_bus = TaskEventBus()
+
