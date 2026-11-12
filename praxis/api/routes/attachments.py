@@ -147,3 +147,4 @@ async def get_artifact(
 
     mime_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
     return Response(content=data, media_type=mime_type)
+
