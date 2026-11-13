@@ -44,3 +44,4 @@ def downgrade() -> None:
     op.drop_column("tasks", "result")
     op.drop_column("tasks", "pending_input")
     op.drop_column("tasks", "checklist")
+
