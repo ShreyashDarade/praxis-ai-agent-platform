@@ -49,4 +49,3 @@ def extract_text(content: bytes, content_type: str) -> str:
         return content.decode("utf-8", errors="replace")
 
     raise ValueError(f"extract_text cannot handle content type '{content_type}'")
-
