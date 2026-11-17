@@ -237,3 +237,4 @@ class CompletionGate:
             and getattr(critic, "_catalogue", None) is not None
             and getattr(critic, "_prompt_manager", None) is not None
         )
+

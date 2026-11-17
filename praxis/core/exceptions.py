@@ -153,3 +153,4 @@ class SkillPendingApprovalError(Exception):
         super().__init__(message)
         self.skill_name = skill_name
         self.code_hash = code_hash
+
