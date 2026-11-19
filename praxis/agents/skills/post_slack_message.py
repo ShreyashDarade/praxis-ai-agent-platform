@@ -48,4 +48,3 @@ class PostSlackMessageSkill(Skill):
 
 
 register_skill(PostSlackMessageSkill())
-
