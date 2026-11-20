@@ -111,3 +111,4 @@ class QueryConnectorSkill(Skill):
 
 
 register_skill(QueryConnectorSkill())
+
