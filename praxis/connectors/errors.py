@@ -164,3 +164,4 @@ def describe_exception(exc: BaseException) -> str:
     if text:
         return text
     return type(exc).__name__
+
