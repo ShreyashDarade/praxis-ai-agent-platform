@@ -189,3 +189,4 @@ def _describe(chart_type: str, encoding: dict[str, str], rows: list[dict[str, An
 
 
 register_agent(ChartDesignerAgent())
+
