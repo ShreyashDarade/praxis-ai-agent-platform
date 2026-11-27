@@ -158,3 +158,4 @@ async def send_message(
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return started.to_dict()
+
