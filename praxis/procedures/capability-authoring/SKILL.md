@@ -113,3 +113,4 @@ Published versions are immutable. A change is a new version with its
 own hash and its own approval; rollback re-activates a previously
 approved version rather than regenerating anything. Revocation takes
 effect at the next execution attempt.
+
