@@ -110,3 +110,4 @@ def bind_correlation_id(correlation_id: str) -> Iterator[None]:
         yield
     finally:
         structlog.contextvars.unbind_contextvars("correlation_id")
+
