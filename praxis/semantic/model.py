@@ -382,3 +382,4 @@ class SemanticLayer:
             "entities": [entity.to_dict() for entity in self._entities.values()],
             "glossary": [term.to_dict() for term in self._glossary.values()],
         }
+
