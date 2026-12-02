@@ -256,3 +256,4 @@ def key_revoke(key_id: str) -> None:
 
 if __name__ == "__main__":
     app()
+
