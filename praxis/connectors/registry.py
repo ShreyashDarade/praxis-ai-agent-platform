@@ -60,3 +60,4 @@ def _health_check_for(connector: Connector) -> HealthCheck:
     # fallback should still be legible rather than a generic "check").
     check.__name__ = f"{connector.name}_health_check"
     return check
+
