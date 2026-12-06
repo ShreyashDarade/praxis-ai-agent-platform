@@ -175,3 +175,4 @@ class Planner:
 
 def _format_params(params: dict[str, str]) -> str:
     return ", ".join(f"{name} ({description})" for name, description in params.items())
+

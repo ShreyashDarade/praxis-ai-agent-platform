@@ -225,4 +225,3 @@ class ModelPolicy:
             target=action.target,
         )
         return action
-
