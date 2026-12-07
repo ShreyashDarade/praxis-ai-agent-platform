@@ -107,4 +107,3 @@ class LocalBlobStore(BlobStore):
     async def get(self, key: str) -> bytes:
         path = self._resolve(key)
         return path.read_bytes()
-
