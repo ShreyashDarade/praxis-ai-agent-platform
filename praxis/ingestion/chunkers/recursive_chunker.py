@@ -32,3 +32,4 @@ class RecursiveChunker(Chunker):
         if not text.strip():
             return []
         return self._splitter.split_text(text)
+
