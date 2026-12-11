@@ -525,3 +525,4 @@ class PlotlyVisualizer(Visualizer):
 
         png_bytes = figure.to_image(format="png")
         return ChartArtifact(content=png_bytes, mime_type="image/png")
+

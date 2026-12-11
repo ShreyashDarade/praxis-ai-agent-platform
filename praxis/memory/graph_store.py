@@ -78,4 +78,3 @@ class PgGraphStore(GraphStore):
             }
             for edge in edges
         ]
-
