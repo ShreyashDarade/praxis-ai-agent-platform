@@ -529,3 +529,4 @@ class SkillPublisher:
                 )
             ).scalars().all()
         return any(SkillStatus(status).is_callable for status in statuses)
+
