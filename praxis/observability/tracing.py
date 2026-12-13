@@ -79,3 +79,4 @@ def start_span(name: str, **attributes: AttributeValue) -> Iterator[Span]:
         for key, value in attributes.items():
             span.set_attribute(key, value)
         yield span
+
