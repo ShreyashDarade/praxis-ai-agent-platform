@@ -13,6 +13,10 @@ praxis code cmd "/plugin list"               # run any slash command, no model n
 praxis code config --reference               # every setting, its type and default
 ```
 
+The interactive terminal keeps your input history across sessions (Up/Down, Ctrl+R;
+`ui.history = false` turns it off), Tab-completes slash commands with their help, and prints
+scheduled-job output above the prompt. Piped input (`echo "/help" | praxis code`) works too.
+
 Choose a model with settings, never code: `--provider openai --model gpt-6-luna`,
 `--set model.reasoning_effort=none`. Keys come from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
 (`model.api_key_env` overrides the variable name; a key is never sent to the wrong vendor).
@@ -29,6 +33,25 @@ cli/ server/ sdk/                                                               
 
 `tests/unit/runtime/test_layering.py` fails the build if a module imports from a higher layer, if a
 package is undeclared, or if a loose module appears at the package root.
+
+## Built on established libraries
+
+| Part | Library |
+|---|---|
+| command line, terminal output, interactive input | Typer, Rich, prompt_toolkit |
+| shell commands in permission rules | bashlex (a real bash parser) |
+| `glob` / `grep` | wcmatch (`**`, `{a,b}`), pathspec (`.gitignore`, `tools.respect_gitignore`) |
+| notebooks | nbformat (validated writes), jupyter_client + ipykernel (a real kernel) |
+| token counting for compaction | tiktoken |
+| killing a command and everything it started | psutil |
+| scheduled jobs | APScheduler |
+| `plugin.toml`, settings | pydantic |
+| `SKILL.md` headers | python-frontmatter (YAML) |
+| HTTP server, browser | FastAPI, Playwright |
+
+`notebook_run` starts ipykernel on `tools.notebook.python` (default: this interpreter), so a
+project venv used there needs `ipykernel` installed. A cell that runs past
+`tools.notebook.cell_timeout_seconds` is interrupted and the kernel keeps its variables.
 
 ## Every point is configurable
 
@@ -55,8 +78,11 @@ set each value. The full list is `praxis code config --reference`.
 * Modes: `default` asks for edits/commands, `accept_edits` allows workspace edits, `plan` is read-only
   until a plan is approved, `bypass` allows everything and refuses to start unless
   `permissions.allow_bypass = true` (or `--mode bypass` is typed explicitly).
-* Rules `tool(pattern)` with precedence deny, ask, allow. Deny rules also catch `FOO=1 cmd`, `sudo cmd`
-  and stacked wrappers; allow rules never match a wrapped or redirected command.
+* Rules `tool(pattern)` with precedence deny, ask, allow. Shell commands are parsed with bashlex, so
+  every command that would run is checked, including ones inside `$(...)`, backticks, `<(...)`,
+  loops and `if` bodies (`echo $(rm -rf x)` hits a `bash(rm *)` deny rule). Deny rules also catch
+  `FOO=1 cmd`, `sudo cmd` and stacked wrappers. Allow rules never match a command with a redirect,
+  a substitution or a loop, and a line that cannot be parsed is never auto-allowed.
 * Rules are **guardrails, not a sandbox**: `bash` runs with your user's permissions, and
   `bash -c "..."` or a script file can do what a rule forbids. For untrusted work use a container
   or a separate OS user, and the platform's `run_in_sandbox` skill for model-written code.
