@@ -8,26 +8,20 @@ worktrees/
 
 # Local BlobStore default root (praxis/persistence/blob_store.py, Settings.blob_store_root)
 /data/
-devtools/
 # Python
 __pycache__/
 *.py[cod]
-ARCHITECTURE.md
-MIGRATION_PLAN.md
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-tests/
 .venv/
 venv/
 build/
 dist/
-e2e/
 # Env / secrets
 .env
 !.env.example
-reports/
 # OS
 .DS_Store
 Thumbs.db
