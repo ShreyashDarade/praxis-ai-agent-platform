@@ -154,7 +154,14 @@ async def get_dashboard(
         resource_id=dashboard_id,
         record=record,
     )
-    return {"id": record.id, "spec": record.spec}
+    return {
+        "id": record.id,
+        "spec": record.spec,
+        "refresh_interval_seconds": record.refresh_interval_seconds,
+        "last_refreshed_at": record.last_refreshed_at.isoformat()
+        if record.last_refreshed_at
+        else None,
+    }
 
 
 @router.put("/{dashboard_id}")

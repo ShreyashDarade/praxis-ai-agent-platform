@@ -1,0 +1,75 @@
+/* Design tokens: the values in /DESIGN.md. Pages use these names only. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f6f5f2;
+  --surface-2: #efeeea;
+  --line: #e4e3de;
+  --ink: #0d0d0c;
+  --ink-2: #45443f;
+  --ink-3: #76756e;
+  --accent: #0b6e5f;
+  --accent-soft: #e3f2ef;
+  --ok: #1a7f37;
+  --ok-soft: #e6f4ea;
+  --warn: #8a5a00;
+  --warn-soft: #fbf1dc;
+  --bad: #c2242f;
+  --bad-soft: #fbe9ea;
+  --on-ink: #ffffff;
+
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Code", monospace;
+
+  --fs-meta: 12px;   --lh-meta: 16px;
+  --fs-dense: 14px;  --lh-dense: 20px;
+  --fs-body: 16px;   --lh-body: 24px;
+  --fs-lead: 18px;   --lh-lead: 28px;
+  --fs-h3: 22px;     --lh-h3: 28px;
+  --fs-h2: 28px;     --lh-h2: 34px;
+  --fs-h1: 40px;     --lh-h1: 44px;
+  --fs-mark: clamp(64px, 11vw, 168px);
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+  --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px; --s10: 128px;
+
+  --r-sm: 6px;
+  --r-md: 12px;
+  --r-pill: 999px;
+  --shadow-pop: 0 12px 32px -8px rgb(13 13 12 / 0.18), 0 2px 6px rgb(13 13 12 / 0.06);
+
+  --rail: 248px;
+  --content: 1200px;
+  --gutter: 32px;
+  --control-h: 44px;
+
+  --t-fast: 120ms;
+  --t-panel: 200ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0a;
+  --surface: #151513;
+  --surface-2: #1d1d1a;
+  --line: #2a2a26;
+  --ink: #f2f1ec;
+  --ink-2: #b8b6ae;
+  --ink-3: #8c8a82;
+  --accent: #41c7b0;
+  --accent-soft: #12302b;
+  --ok: #4ac26b;
+  --ok-soft: #10281a;
+  --warn: #e3b341;
+  --warn-soft: #2e2410;
+  --bad: #ff7b72;
+  --bad-soft: #321615;
+  --on-ink: #0b0b0a;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+}
+
+@media (max-width: 767px) {
+  :root { --gutter: 16px; --fs-h1: 32px; --lh-h1: 38px; }
+}

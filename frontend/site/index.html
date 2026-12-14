@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-ground="sky" data-buttons="solid" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Praxis: self-hosted AI agent platform for data and operations teams</title>
+<meta name="description" content="With Praxis, agents plan each task, run it against your own systems under your permissions, stop for a person before any change and answer with the query and rows they used.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Praxis: self-hosted AI agent platform for data and operations teams">
+<meta property="og:description" content="Agents that plan, ask before changing anything and show their evidence. Runs on your own servers.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff">
+<!-- <link rel="canonical" href="https://[the client's domain]/site/"> : left out until the domain is known -->
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<!-- the client's own fonts (DESIGN.md: Inter, Instrument Serif, JetBrains Mono), self-hosted from the console's
+     own @fontsource packages, in place of the dealt Google pairing -->
+<link rel="preload" href="assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/instrument-serif-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("assets/fonts/instrument-serif-latin-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
+</style>
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<!-- start.mjs brand --page software --bg #FFFFFF --ink #0D0D0C --accent #0B6E5F --surface #F6F5F2 --muted #76756E --type instrument --radius soft.
+     Changed from the print, each from DESIGN.md: the action is the ink (the console's black pill buttons; the
+     accent stays for state, links in running text and focus), the inverse ground is the console's own dark theme,
+     and the fonts are the client's (Inter for text and headings, Instrument Serif for the edition half of the wordmark). -->
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f6f5f2; --p-ink: #0d0d0c; --p-muted: #6d6c65;
+  --p-accent: #0b6e5f; --p-accent-ink: #ffffff; --p-action: #0d0d0c; --p-action-ink: #ffffff;
+  --p-inv-bg: #0b0b0a; --p-inv-surface: #151513; --p-inv-ink: #f2f1ec; --p-inv-muted: #a3a199;
+  --p-inv-accent: #41c7b0; --p-inv-accent-ink: #0b0b0a; --p-inv-action: #f2f1ec; --p-inv-action-ink: #0b0b0a;
+  --font-display: "Inter", system-ui, sans-serif;
+  --font-text: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --display-weight: 500;
+  --display-tracking: -0.028em;
+  --display-tracking-xl: -0.036em;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/checklist/fragment.css">
+<link rel="stylesheet" href="assets/ui/notify/fragment.css">
+<link rel="stylesheet" href="assets/ui/terminal-run/fragment.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/counter-rolls/moment.js">
+<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
+<!-- page CSS: the wordmark (DESIGN.md), the console's own UI drawn in its tokens inside the visuals,
+     the roles table, and one --p-h for the card group -->
+<style>
+/* the two dealt CSS grounds (bg-dots, bg-band) keep the system's section box: one screen, the h2 --padt under the top */
+main > section.section:is(.bg-dots, .bg-band):not(.section--hero) { --g-screen: 100svh; padding: var(--padt) 0 calc(var(--padb) + var(--bar)); display: block; align-content: normal; }
+@media (min-width: 640px) and (max-width: 1279px) { main > section.section:is(.bg-dots, .bg-band):not(.section--hero) { display: flex; flex-direction: column; } }
+@media (max-width: 639px) { main > section.section:is(.bg-dots, .bg-band):not(.section--hero) { --g-screen: 100lvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; } }
+
+/* focus: DESIGN.md's ring is the accent, 2px, offset 2px */
+:focus-visible { outline-color: var(--accent); }
+/* DESIGN.md: every button is a pill */
+html[data-buttons] { --r-btn: 999px; }
+
+/* the wordmark: product name in Inter 600, edition in Instrument Serif italic, one size (DESIGN.md) */
+.wm { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.18em; }
+.wm-model { font-family: var(--font-text); font-weight: 600; letter-spacing: -0.045em; }
+.wm-title { font-family: var(--font-serif); font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
+.hero h1.wm { font-size: clamp(64px, 11vw, 168px); line-height: 0.9; letter-spacing: normal; text-wrap: wrap; }
+.nav__logo.wm { font-size: 22px; line-height: 1; gap: 0; column-gap: 6px; flex-wrap: nowrap; }
+.nav__logo.wm .wm-title { color: var(--muted); }
+@media (max-width: 639px) { .nav__logo.wm { font-size: clamp(16px, 4.6vw, 20px); column-gap: 4px; } }
+/* a 320 phone: the bar keeps the name and the menu button; the main button waits in the sheet and in the hero just below */
+@media (max-width: 359px) { .nav:not(.is-open) .nav__actions { display: none; } .nav:not(.is-open) .nav__toggle { margin-left: auto; } }
+.close__word.wm { display: block; white-space: nowrap; font-size: calc(min(100vw - 2 * var(--gut), 1280px) / 6.4); line-height: 1.12; letter-spacing: normal; padding-right: 0.08em; }
+.close__word.wm .wm-title { color: var(--muted); }
+
+/* the console's tokens (DESIGN.md, frontend/src/styles/tokens.css), for every drawn piece of it */
+.px {
+  --x-bg: #ffffff; --x-surface: #f6f5f2; --x-surface-2: #efeeea; --x-line: #e4e3de;
+  --x-ink: #0d0d0c; --x-ink-2: #45443f; --x-ink-3: #76756e;
+  --x-accent: #0b6e5f; --x-accent-soft: #e3f2ef; --x-ok: #1a7f37; --x-ok-soft: #e6f4ea;
+  --x-warn: #8a5a00; --x-warn-soft: #fbf1dc; --x-bad: #c2242f; --x-bad-soft: #fbe9ea;
+  font-family: var(--font-text); font-size: 14px; line-height: 20px; color: var(--x-ink); text-align: left; font-feature-settings: "cv11" 1; letter-spacing: 0;
+}
+.px * { box-sizing: border-box; }
+.px svg { display: block; flex: none; }
+.px-ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.px-card { background: var(--x-bg); border: 1px solid var(--x-line); border-radius: 12px; padding: 20px; min-width: 0; }
+.px-card__title { font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 12px; }
+.px-meta { font-size: 12px; line-height: 16px; color: var(--x-ink-3); }
+.px-small { font-size: 13px; line-height: 20px; color: var(--x-ink-2); }
+.px-badge { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--x-surface-2); color: var(--x-ink-2); }
+.px-badge .px-ic { width: 13px; height: 13px; }
+.px-badge--warn { background: var(--x-warn-soft); color: var(--x-warn); }
+.px-badge--ok { background: var(--x-ok-soft); color: var(--x-ok); }
+.px-badge--live { background: var(--x-accent-soft); color: var(--x-accent); }
+.px-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--x-surface-2); font-family: var(--font-mono); font-size: 12px; color: var(--x-ink-2); }
+.px-code { background: var(--x-surface-2); border-radius: 12px; padding: 12px 14px; font-family: var(--font-mono); font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--x-ink); margin: 0; }
+.px-code b { font-weight: 500; color: var(--x-accent); }
+.px-btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid transparent; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.px-btn--primary { background: var(--x-ink); color: #ffffff; }
+.px-btn--danger { color: var(--x-bad); border-color: color-mix(in srgb, var(--x-bad) 35%, var(--x-line)); background: var(--x-bg); }
+.px-btn--quiet { color: var(--x-ink-2); }
+.px-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.px-pending { border-color: color-mix(in srgb, var(--x-warn) 45%, var(--x-line)); box-shadow: inset 3px 0 0 var(--x-warn); }
+.px-steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.px-steps li { position: relative; display: grid; grid-template-columns: 24px 1fr; gap: 12px; padding-bottom: 14px; }
+.px-steps li::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 0; width: 1px; background: var(--x-line); }
+.px-steps li:last-child::before { display: none; }
+.px-mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--x-surface-2); color: var(--x-ink-3); }
+.px-mark .px-ic { width: 14px; height: 14px; }
+.px-mark--ok { background: var(--x-ok-soft); color: var(--x-ok); }
+.px-mark--warn { background: var(--x-warn-soft); color: var(--x-warn); }
+.px-mark--live { background: var(--x-accent-soft); color: var(--x-accent); }
+.px-step { display: grid; gap: 2px; min-width: 0; padding-top: 2px; }
+.px-step > span:first-child { font-size: 13px; line-height: 20px; }
+.px-field { display: grid; gap: 6px; }
+.px-label { font-size: 13px; font-weight: 500; color: var(--x-ink); }
+.px-input { background: var(--x-surface); border: 1px solid var(--x-line); border-radius: 6px; padding: 10px 12px; font-size: 14px; line-height: 20px; color: var(--x-ink); }
+.px-input--area { min-height: 84px; }
+.px-seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--x-surface); border: 1px solid var(--x-line); border-radius: 999px; }
+.px-seg span { display: grid; place-items: center; height: 30px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--x-ink-2); white-space: nowrap; }
+.px-seg .is-on { background: var(--x-ink); color: #ffffff; }
+.px-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.px-table th { text-align: left; font-weight: 500; color: var(--x-ink-3); font-size: 12px; padding: 0 8px 6px 0; border-bottom: 1px solid var(--x-line); }
+.px-table td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--x-line); font-variant-numeric: tabular-nums; }
+.px-table td:last-child, .px-table th:last-child { text-align: right; padding-right: 0; }
+.px-head { display: grid; gap: 6px; margin-bottom: 16px; }
+.px-eyebrow { font-size: 12px; line-height: 16px; color: var(--x-ink-3); display: flex; align-items: center; gap: 6px; }
+.px-title { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.02em; }
+.px-title i { font-family: var(--font-serif); font-weight: 400; font-size: 1.1em; letter-spacing: -0.01em; }
+
+/* the hero: a dark first screen, the star dome as its layer, the words centred under the dome */
+/* the hero only: a deep navy ground lit from the dome's crest (the client's direction; DESIGN.md's dark ground is #0B0B0A) */
+.hero--sky { background: #030812 radial-gradient(ellipse 72% 78% at 50% 12%, #0a1a33 0%, #081530 32%, #050d1f 62%, #030812 100%); }
+main > section.hero--sky > canvas.sky.layer { position: absolute; inset: var(--nav) 0 auto 0; width: 100%; height: calc(100% - 2 * var(--nav)); max-width: none; z-index: 0; background: transparent url("media/hero-sky.jpg") center top / cover no-repeat; touch-action: pan-y; }
+.hero--sky > .wrap > .hero-text { position: relative; justify-content: flex-end; }
+.hero--sky .hero__c { max-width: none; gap: var(--s-5); }
+.hero--sky h1.wm { display: block; text-align: center; max-width: none; color: #f2f1ec; }
+.hero--sky .hero__lead { max-width: 56ch; color: #b8b6ae; }
+main > section.hero--sky > canvas.sky.layer[data-sky="live"] { background: transparent; }
+@media (max-width: 639px) { main > section.hero--sky > canvas.sky.layer:not([data-sky="live"]) { background-image: url("media/hero-sky-phone.jpg"); } }
+.sky__pause { position: absolute; right: 0; bottom: 0; width: 56px; height: 56px; pointer-events: none; }
+.sky__pause > * { pointer-events: auto; }
+
+/* the app frame: the console's task view, the rail beside the open task, one window across the .wrap */
+.px-app { display: grid; grid-template-columns: 232px minmax(0, 1fr); margin-top: var(--s-7); background: #ffffff; border: 1px solid #e4e3de; border-radius: var(--r-lg); overflow: hidden; position: relative;
+          box-shadow: 0 1px 0 rgb(13 13 12 / 0.03), 0 24px 48px -24px rgb(13 13 12 / 0.16); }
+.px-app::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(rgb(255 255 255 / 0), #ffffff); pointer-events: none; }
+.px-rail { border-right: 1px solid var(--x-line); padding: 16px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; }
+.px-rail__brand { display: flex; align-items: baseline; gap: 6px; padding: 0 8px; font-size: 20px; line-height: 1; }
+.px-rail__brand .wm-title { color: var(--x-ink-2); }
+.px-rail__label { font-size: 12px; line-height: 16px; color: var(--x-ink-3); padding: 0 10px 4px; }
+.px-rail__link { position: relative; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 6px; color: var(--x-ink-2); font-size: 14px; }
+.px-rail__link .px-ic { width: 17px; height: 17px; }
+.px-rail__link.is-on { background: var(--x-surface-2); color: var(--x-ink); font-weight: 500; }
+.px-rail__link.is-on::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--x-ink); }
+.px-rail__count { margin-left: auto; font-size: 12px; color: var(--x-warn); font-weight: 600; }
+.px-main { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.px-top { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 28px; border-bottom: 1px solid var(--x-line); flex: none; }
+.px-top .px-spacer { flex: 1; }
+.px-content { padding: 24px 28px; display: grid; gap: 16px; align-content: start; min-height: 0; }
+.px-pagehead { display: flex; align-items: flex-end; gap: 16px; }
+.px-pagehead > div { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.px-q { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.02em; max-width: 34ch; }
+.px-split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.px-pending .px-code { margin: 12px 0 14px; }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .px-app { grid-template-columns: 196px minmax(0, 1fr); }
+  .px-rail { gap: 8px; padding-top: 16px; }
+  .px-rail__link { height: 30px; }
+  .px-rail__label { padding-bottom: 2px; }
+  .px-q { font-size: 20px; line-height: 26px; }
+}
+@media (max-width: 1023px) {
+  .px-app { grid-template-columns: minmax(0, 1fr); }
+  .px-rail { display: none; }
+  .px-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 639px) {
+  .px-top { padding: 0 16px; height: 48px; }
+  .px-content { padding: 16px; }
+  .px-q { font-size: 18px; line-height: 24px; }
+  .px-pagehead .px-btn { display: none; }
+}
+
+/* the statement: three figures from the repository, then what each role may do */
+.figs { margin-top: 0; }
+.figs > div { display: grid; gap: var(--s-2); align-content: start; padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.figs .t-stat { color: var(--ink); }
+.figs p:not(.t-stat) { color: var(--ink); max-width: 30ch; }
+.roles { margin-top: var(--s-7); }
+@media (max-width: 639px) {
+  .figs > div { grid-column: 1 / -1; padding-top: var(--s-3); }
+  .figs p:not(.t-stat) { max-width: none; }
+  .roles { margin-top: var(--s-6); }
+  ul.rows.roles > li { grid-template-columns: auto minmax(0, 1fr); padding-block: var(--s-3); }
+  ul.rows.roles > li > .rows__value { grid-column: 2; grid-row: 1; text-align: right; white-space: nowrap; min-width: 0; }
+}
+@media (max-width: 359px) {
+  ul.rows.roles > li > .rows__value { white-space: normal; }
+}
+
+/* the card group: one panel height, a lower one on the tablet and the phone */
+#platform .panel { --p-h: 320px; }
+@media (max-width: 1279px) { #platform .panel { --p-h: 216px; } }
+@media (min-width: 640px) and (max-width: 1023px) and (min-height: 1100px) { #platform .panel { --p-h: 320px; } }
+@media (max-width: 639px) { #platform .panel { --p-h: 130px; } }
+@media (max-width: 1279px) { #code .ui-term__cwd { display: none; } }
+
+/* the pinned steps: each drawn piece of the console on the lit ground, at its true size */
+#how .mo-pc__visual--lit { align-items: flex-start; justify-content: flex-start; overflow: hidden; }
+#how .mo-pc__visual .px-card { width: min(100%, 520px); box-shadow: 0 12px 32px -8px rgb(13 13 12 / 0.16), 0 2px 6px rgb(13 13 12 / 0.05); }
+#how .px-audit { display: grid; gap: 0; }
+#how .px-audit > div { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--x-line); font-size: 13px; }
+#how .px-audit > div:last-child { border-bottom: 0; }
+#how .px-toast { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--x-ink); color: #ffffff; font-size: 13px; }
+#how .px-toast .px-ic { color: #4ac26b; }
+@media (max-width: 639px) { #how .mo-pc__visual--lit { aspect-ratio: 16 / 9; } main > section#how[data-moment]:not(.is-live) { min-height: calc(2 * 100lvh); } }
+@media (min-width: 640px) and (max-width: 1023px) { main > section#how[data-moment]:not(.is-live) { min-height: calc(2 * 100svh); } }
+/* live, its words start --padt under the section top, as every section's h2 does */
+main > section#how[data-moment].is-live > .mo-pc__grid { align-content: start; padding-top: var(--padt); }
+@media (max-width: 1023px) {
+  #how .mo-pc__visual--lit { padding: 12px; }
+  #how .mo-pc__visual .px-card { width: 100%; padding: 14px; }
+}
+
+/* the article: one reading column on the page's axis (span-6 from column 4, 628px at 1440), its own
+   type at a reading size; the media blocks under it run across the .wrap (the client's editorial layout) */
+.art { display: grid; gap: var(--s-5); justify-items: start; }
+.art > p:not(.art__links) { font-size: var(--t-lead); line-height: 1.6; color: var(--ink); }
+.art__links { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }
+.art__code { margin: 0; width: 100%; padding: var(--s-5); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line);
+             font: 14px/1.7 var(--font-mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.art__code span::before { content: "$ "; color: var(--muted); }
+.art .ic-chip-row { margin-top: var(--s-2); }
+.figs--col { width: 100%; margin-top: var(--s-3); }
+.art .roles { width: 100%; margin-top: 0; }
+.ev { margin-top: var(--s-7); align-items: stretch; }
+.run__term { display: flex; }
+.run__term > .px-term { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+.hl__row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--x-line); }
+.hl__row:last-child { border-bottom: 0; }
+.hl__name { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.conn { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 10px; padding: 24px 32px; }
+.conn .ic-chip { background: #ffffff; color: #0d0d0c; box-shadow: 0 1px 2px rgb(13 13 12 / 0.08), inset 0 0 0 1px rgb(13 13 12 / 0.08); }
+.conn .ic-chip > img.ic { padding: 0; background: none; }
+@media (max-width: 639px) { .conn { gap: 6px; padding: 12px; } .conn .ic-chip--lg { height: 32px; font-size: 13px; } }
+.px-term { width: 100%; border-radius: var(--r-md); background: #0b0b0a; color: #f2f1ec; padding: var(--s-5); font: 14px/1.7 var(--font-mono); }
+.px-term > div::before { content: "$ "; color: #8c8a82; }
+.px-term b { font-weight: 500; color: #41c7b0; }
+@media (max-width: 639px) { .px-term { padding: var(--s-4); font-size: 13px; } }
+.ev > .px-card { padding: 24px; }
+@media (max-width: 1023px) and (max-height: 1099px), (max-width: 639px) { .ev__wide { display: none; } }
+@media (max-width: 639px) { .run__wide { display: none; } }
+@media (min-width: 640px) and (max-width: 1023px) and (max-height: 1099px) { .run__wide .hl__row:nth-of-type(n+5) { display: none; } .run__wide .px-head { margin-bottom: 8px; } }
+@media (max-width: 639px) {
+  .art__links { column-gap: var(--s-4); }
+  .art { gap: var(--s-3); }
+  .figs--col { row-gap: var(--s-2); }
+  .ev .px-table td { padding-block: 6px; }
+  .art .ic-chip--model { display: none; }
+  .art > p:not(.art__links) { font-size: 17px; line-height: 1.55; }
+  .art__code { padding: var(--s-4); font-size: 13px; }
+  .art .ic-chip--lg { height: 36px; font-size: var(--t-small); }
+  .ev > .px-card { padding: 16px; }
+  .ev .ev__total { display: none; }
+  /* the console's map in three columns on a phone, so the links take one screen */
+  footer.closing .closing__links .footer__col { grid-column: auto / span 4; }
+  footer.closing .closing__links .footer__col a { font-size: var(--t-small); }
+}
+/* the main action keeps its one look on the hero too: the ink pill, ringed so it holds on the navy */
+.hero--sky .btn--primary { --action: #0d0d0c; --action-ink: #f2f1ec; box-shadow: inset 0 0 0 1px rgb(242 241 236 / 0.4); }
+.hero__date { font-size: var(--t-small); color: #a3a199; letter-spacing: 0.01em; }
+@media (max-width: 639px) { .figs--col { margin-top: 0; } }
+/* Sections size to their content with even padding: no screen-height rhythm, so no empty
+   screens and nothing laid over the next section at any window height. The hero keeps one screen. */
+main > :is(section, .section):not(.hero, .section--hero), footer.closing {
+  height: auto; min-height: 0; padding: clamp(56px, 6.5vw, 104px) 0;
+}
+main > :is(section, .section):not(.hero, .section--hero) > :is(.wrap, .container), footer.closing > .wrap { height: auto; }
+main > :is(section, .section).g2 > .wrap, footer.closing.g2m > .wrap { display: flex; flex-direction: column; row-gap: var(--card-gap); }
+main > :is(section, .section) > .wrap > .fill { flex: none; min-height: 0; }
+#does .px-app { margin-top: var(--s-6); }
+#does .px-app::after { display: none; }
+#platform .panel { --p-h: 292px; }
+/* two sections on the same light ground read as one page: half the gap between them */
+main > section:not(.hero, .ground-inverse) + section:not(.ground-inverse) { padding-top: clamp(16px, 2vw, 32px); }
+#platform .group { gap: var(--s-6); }
+footer.closing .wrap { row-gap: var(--s-7); }
+/* how: four stage cards, two by two, each with its piece of the console */
+.how-steps { list-style: none; margin: var(--s-6) 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--card-gap); counter-reset: how; }
+.how-step { counter-increment: how; display: grid; grid-template-rows: auto auto 1fr; gap: var(--s-2); padding: var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface, #fafaf8); }
+.how-step h3 { font-size: 18px; line-height: 1.3; margin: 0; }
+.how-step h3::before { content: counter(how) "  "; color: var(--accent, #0b6e5f); font-variant-numeric: tabular-nums; }
+.how-step > p { margin: 0; color: var(--ink-2, #4a4943); max-width: 52ch; }
+.how-step__visual { margin: var(--s-3) 0 0; padding: var(--s-4); border-radius: var(--r-md); background: #c7d3df; display: flex; align-items: flex-start; }
+.how-step__visual .px-card { width: 100%; box-shadow: 0 10px 28px -10px rgb(13 13 12 / 0.18); }
+@media (max-width: 899px) { .how-steps { grid-template-columns: minmax(0, 1fr); } }
+#how .px-audit > div > span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .how-step { padding: var(--s-4); }
+  .how-step__visual { padding: 8px; }
+  #how .px-audit > div { grid-template-columns: auto minmax(0, 1fr); row-gap: 2px; }
+  #how .px-audit > div > .px-meta { grid-column: 2; }
+}
+/* the install terminal: a title bar, the commands from the top */
+.run__term .px-term { display: flex; flex-direction: column; justify-content: flex-start; gap: 6px; height: 100%; box-sizing: border-box; }
+.px-term__bar { display: flex; align-items: center; gap: 6px; margin: -4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid rgb(255 255 255 / 0.08); color: #8a8984; font-size: 12px; }
+.px-term__bar i { width: 10px; height: 10px; border-radius: 50%; background: #3a3a37; }
+.px-term__bar span { margin-left: 8px; }
+.px-term > .px-term__bar::before, .px-term > .px-term__out::before { content: none; display: none; }
+.px-term__out { margin-top: 10px; color: #6fd3a8; }
+
+</style>
+</head>
+<body>
+<!-- type: software (site-kind software): a self-hosted AI agent platform; the main action Open the console (/app/)
+     deal: hero split (deal.mjs), replaced at the client's request by a centred black hero over a star dome; palette the
+     client's own colours through start.mjs brand (DESIGN.md); pairing dealt instrument, replaced by the client's Inter +
+     Instrument Serif + JetBrains Mono; radius soft; nav nav-mega dealt, cut to the client's minimal bar (three words, one
+     pill) on the page ground; footer footer-statement; close close-word; rhythm dark-band (#platform);
+     buttons solid (dealt) at the pill radius (DESIGN.md); mark wordmark (the client's Praxis Console wordmark); lit ground
+     sky; grounds bg-dots (#does), bg-band dealt but dropped (its noise made a broken request in perf.mjs); effect the
+     star dome in the hero (js/praxis-sky.js, written for this page at the client's request; the dealt gradient-mesh and
+     the painterly-landscape card grounds were removed so it stays the one effect); scene none.
+     moments: pinned-chapters in #how (the four stages of one task, each with the console screen it produces);
+     counter-rolls in #approvals (three figures from the repository roll once: the limits arrive as numbers).
+     layout: the client's editorial article (after OpenAI's model-launch pages): a reading column of 628px on the page's
+     axis per section, the media across the .wrap under it.
+     plan: hero 1 | does (text + app-frame) 1 | how (pinned-chapters) 2 | approvals (text, figures, roles) 1 |
+           evidence (text + two console pieces) 1 | platform (2x2, dark band) 2 | run (text, commands, icons) 1 | footer 1 -->
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+  <symbol id="i-msgs" viewBox="0 0 24 24"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.6 17.4A2 2 0 0 0 2 18.8V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.2a2 2 0 0 0 1.4-.6l.8-.8a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/></symbol>
+  <symbol id="i-dashed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3.3"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo wm" href="#top" aria-label="Praxis Console, top of the page"><span class="wm-model">Praxis</span><span class="wm-title">Console</span></a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="#approvals">Approvals</a></div>
+      <div class="nav__item"><a class="nav__link" href="#evidence">Evidence</a></div>
+      <div class="nav__item"><a class="nav__link" href="#run">Install</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="/app/">Open the console</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <!-- HERO: a black first screen, the star dome across its top (js/praxis-sky.js, the page's one effect), the client's
+       split wordmark centred over the lower part of the dome, the date, the category and the buyer, the main action.
+       The canvas's CSS background is the still poster (media/hero-sky.jpg), shown without WebGL or script. -->
+  <section class="hero hero--centred hero--sky ground-inverse" data-enter aria-labelledby="hero-h">
+    <canvas class="layer sky" data-sky aria-hidden="true"></canvas>
+    <div class="wrap"><div class="hero-text">
+      <div class="hero__c">
+        <h1 id="hero-h" class="wm" aria-label="Praxis Console" dir="ltr"><span class="wm-model">Praxis</span> <span class="wm-title">Console</span></h1>
+        <p class="hero__date"><time datetime="2026-12">December 2026</time></p>
+        <p class="hero__lead">Self-hosted AI agent platform for data and operations teams. Its agents plan each task, ask before changing anything and show their evidence.</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="/app/">Open the console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+        </div>
+      </div>
+      <div class="sky__pause" data-sky-pause data-ui-pause-host></div>
+    </div></div>
+  </section>
+
+  <!-- ARTICLE 1: the reading column, then the console itself across the .wrap (the app frame) -->
+  <section class="section bg-dots" id="does" aria-labelledby="does-h">
+    <div class="wrap">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="does-h">What Praxis does</h2>
+        <p>You ask a question in plain language. Praxis plans the work, runs it against your own systems under your own permissions, and hands back the answer with the evidence behind it.</p>
+        <p class="art__links"><a class="link" href="/app/tasks/new">Open a new task</a><a class="link" href="/app/tasks">Open Tasks</a></p>
+      </div></div>
+      <div class="ui px px-app fill" role="img" aria-label="The Praxis Console task view: the rail with Overview, Tasks, Conversations, Knowledge, Skills, Dashboards, Schedules and Admin; the task Which services had the most failed health checks yesterday, waiting for approval to run restart_service on billing-api, beside its four-step plan">
+        <div class="px-rail">
+          <div class="px-rail__brand"><span class="wm-model">Praxis</span><span class="wm-title">Console</span></div>
+          <div>
+            <div class="px-rail__label">Run</div>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-gauge"/></svg>Overview</span>
+            <span class="px-rail__link is-on"><svg class="px-ic"><use href="#i-list"/></svg>Tasks<span class="px-rail__count">1</span></span>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-msgs"/></svg>Conversations</span>
+          </div>
+          <div>
+            <div class="px-rail__label">Know</div>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-book"/></svg>Knowledge</span>
+          </div>
+          <div>
+            <div class="px-rail__label">Build</div>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-box"/></svg>Skills</span>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-dash"/></svg>Dashboards</span>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-timer"/></svg>Schedules</span>
+          </div>
+          <div>
+            <div class="px-rail__label">Govern</div>
+            <span class="px-rail__link"><svg class="px-ic"><use href="#i-key"/></svg>Admin</span>
+          </div>
+        </div>
+        <div class="px-main">
+          <div class="px-top">
+            <span class="px-meta">Tenant</span><span class="px-chip">a3f19c02</span>
+            <span class="px-spacer"></span>
+            <svg class="px-ic" style="color:#45443f"><use href="#i-moon"/></svg>
+          </div>
+          <div class="px-content">
+            <div class="px-pagehead">
+              <div>
+                <span class="px-eyebrow">Tasks · <span class="px-chip">7c41e9b2</span></span>
+                <span class="px-q">Which services had the most failed health checks yesterday?</span>
+              </div>
+              <span class="px-badge px-badge--live"><svg class="px-ic"><use href="#i-radio"/></svg>Live</span>
+              <span class="px-btn px-btn--danger">Cancel task</span>
+            </div>
+            <div class="px-row">
+              <span class="px-badge px-badge--warn"><svg class="px-ic"><use href="#i-hand"/></svg>Awaiting approval</span>
+              <span class="px-badge">Execute</span>
+              <span class="px-meta">Started 09:14</span>
+            </div>
+            <div class="px-split">
+              <div class="px-card px-pending">
+                <div class="px-card__title">Waiting for your approval</div>
+                <div class="px-small">Approval is bound to exactly these arguments.</div>
+                <pre class="px-code"><b>restart_service</b>(service='billing-api')</pre>
+                <div class="px-row"><span class="px-btn px-btn--primary">Approve step</span><span class="px-btn px-btn--danger">Deny step</span></div>
+              </div>
+              <div class="px-card">
+                <div class="px-card__title">Plan</div>
+                <ol class="px-steps">
+                  <li><span class="px-mark px-mark--ok"><svg class="px-ic"><use href="#i-check"/></svg></span><span class="px-step"><span>Find the health-check metric on prometheus</span><span class="px-meta">completed</span></span></li>
+                  <li><span class="px-mark px-mark--ok"><svg class="px-ic"><use href="#i-check"/></svg></span><span class="px-step"><span>Count failed checks per service for yesterday</span><span class="px-meta">completed</span></span></li>
+                  <li><span class="px-mark px-mark--warn"><svg class="px-ic"><use href="#i-hand"/></svg></span><span class="px-step"><span>Restart billing-api, the service with the most failures</span><span class="px-meta">awaiting approval</span></span></li>
+                  <li><span class="px-mark"><svg class="px-ic"><use href="#i-dashed"/></svg></span><span class="px-step"><span>Check that billing-api passes its health checks</span><span class="px-meta">pending</span></span></li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ARTICLE 2, the moment pinned-chapters: the four stages of one task, each with the console screen it produces -->
+  <section class="section" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="how-h">How a Praxis agent runs a task</h2>
+        <p>Four stages, the same for every task: plan, run, stop for approval, answer with evidence.</p>
+        <p class="art__links"><a class="link" href="/app/investigations">Open Investigations</a><a class="link" href="/app/conversations">Open Conversations</a></p>
+      </div></div>
+        <ol class="how-steps">
+          <li class="how-step">
+            <h3>Praxis plans before it runs anything</h3>
+            <p>You ask in plain language. Praxis reads its memory of past runs, picks the connectors and writes a plan.</p>
+            <figure class="how-step__visual">
+              <div class="ui px px-card" role="img" aria-label="The plan Praxis wrote: four steps, each naming the skill it will use">
+                <div class="px-card__title">Plan</div>
+                <ol class="px-steps">
+                  <li><span class="px-mark px-mark--live"><svg class="px-ic"><use href="#i-dashed"/></svg></span><span class="px-step"><span>Find the health-check metric</span><span class="px-meta">query_connector · prometheus</span></span></li>
+                  <li><span class="px-mark"><svg class="px-ic"><use href="#i-dashed"/></svg></span><span class="px-step"><span>Count failed checks per service for yesterday</span><span class="px-meta">query_connector · prometheus</span></span></li>
+                  <li><span class="px-mark"><svg class="px-ic"><use href="#i-dashed"/></svg></span><span class="px-step"><span>Restart the service with the most failures</span><span class="px-meta">restart_service · mutating</span></span></li>
+                  <li><span class="px-mark"><svg class="px-ic"><use href="#i-dashed"/></svg></span><span class="px-step"><span>Check that it passes its health checks</span><span class="px-meta">query_connector · prometheus</span></span></li>
+                </ol>
+              </div>
+            </figure>
+          </li>
+          <li class="how-step">
+            <h3>Steps run with your permissions</h3>
+            <p>Each step runs as the person who asked. Read-only mode refuses any step that would change state.</p>
+            <figure class="how-step__visual">
+              <div class="ui px px-card" role="img" aria-label="Step 2's result: the PromQL query it ran and the failed checks per service, billing-api first with 41">
+                <div class="px-card__title">Step 2 · result</div>
+                <pre class="px-code">sum by (service) (probe_failed_total)  · range 1d</pre>
+                <table class="px-table" style="margin-top:12px">
+                  <thead><tr><th>service</th><th>failed checks</th></tr></thead>
+                  <tbody><tr><td>billing-api</td><td>41</td></tr><tr><td>search-api</td><td>12</td></tr><tr><td>auth-api</td><td>3</td></tr></tbody>
+                </table>
+              </div>
+            </figure>
+          </li>
+          <li class="how-step">
+            <h3>The agent stops before any change</h3>
+            <p>A mutating step waits for an operator. The approval binds to those arguments and leaves an audit row.</p>
+            <figure class="how-step__visual">
+              <div class="ui px px-card" role="img" aria-label="The audit log after the approval: one allowed decision by an operator for restart_service on billing-api">
+                <div class="px-card__title">Audit</div>
+                <div class="px-audit">
+                  <div><span class="px-badge px-badge--ok">allowed</span><span>task:approve · restart_service(service='billing-api')</span><span class="px-meta">09:16</span></div>
+                  <div><span class="px-badge px-badge--ok">allowed</span><span>task:create · operator</span><span class="px-meta">09:14</span></div>
+                </div>
+                <div class="px-toast"><svg class="px-ic"><use href="#i-check"/></svg>Approved. The step runs now.</div>
+              </div>
+            </figure>
+          </li>
+          <li class="how-step">
+            <h3>Praxis answers with its evidence</h3>
+            <p>The answer arrives with the query and rows it used. When a step fails, Praxis reads the error and plans again.</p>
+            <figure class="how-step__visual">
+              <div class="ui px px-card" role="img" aria-label="The result and its evidence ledger: billing-api had the most failed checks and passes again after the restart; both claims confirmed">
+                <div class="px-card__title">Result</div>
+                <div class="px-small" style="color:#0d0d0c">billing-api failed 41 health checks yesterday, more than any other service. After the restart it passes again.</div>
+                <div class="px-card__title" style="margin-top:16px">Evidence ledger</div>
+                <div class="px-row" style="align-items:flex-start;flex-wrap:nowrap"><span class="px-badge px-badge--ok">confirmed</span><span class="px-small">billing-api: 41 failed checks in the last day</span></div>
+                <div class="px-row" style="align-items:flex-start;flex-wrap:nowrap;margin-top:8px"><span class="px-badge px-badge--ok">confirmed</span><span class="px-small">probe_success for billing-api is 1 after step 3</span></div>
+              </div>
+            </figure>
+          </li>
+        </ol>
+    </div>
+  </section>
+
+  <!-- ARTICLE 3, with the moment counter-rolls: three figures from the repository, then what each role may do -->
+  <section class="section" id="approvals" aria-labelledby="approvals-h">
+    <div class="wrap">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="approvals-h">Approvals bound to each agent action</h2>
+        <p>A step that would change something waits for an operator. The approval binds to its exact arguments, and delegated steps stay read-only.</p>
+        <p class="art__links"><a class="link" href="/app/admin/users">Open Admin</a></p>
+      <div class="grid figs figs--col" data-moment="counter-rolls">
+        <div class="span-4"><p class="t-stat">4</p><p>execution modes, from plan only to execute</p></div>
+        <div class="span-4"><p class="t-stat">6</p><p>model purposes, each on its own model</p></div>
+        <div class="span-4"><p class="t-stat">1</p><p>variable switches Anthropic for OpenAI</p></div>
+      </div>
+      <ul class="rows roles">
+        <li><span class="rows__name">Viewer</span><span class="rows__value">Reads tasks, files and dashboards</span></li>
+        <li><span class="rows__name">Analyst</span><span class="rows__value">Also runs tasks and uploads files</span></li>
+        <li><span class="rows__name">Operator</span><span class="rows__value">Also approves a paused change</span></li>
+        <li><span class="rows__name">Admin</span><span class="rows__value">Also approves new skills</span></li>
+      </ul>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- ARTICLE 4: the reading column, then two drawn pieces of the console across the .wrap -->
+  <section class="section" id="evidence" aria-labelledby="evidence-h">
+    <div class="wrap">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="evidence-h">Evidence behind every Praxis answer</h2>
+        <p>Each task keeps a ledger of what every attempt tried and which claims held. A spreadsheet becomes a typed table, so a total is real SQL.</p>
+        <p class="art__links"><a class="link" href="/app/knowledge">Open Knowledge</a><a class="link" href="/app/memory">Open Memory</a><a class="link" href="/app/semantic">Open the semantic layer</a><a class="link" href="/app/dashboards">Open Dashboards</a></p>
+      </div></div>
+      <div class="grid ev">
+        <div class="span-6 ui px px-card" role="img" aria-label="The Knowledge page for sales.csv: its typed table of three rows and the SQL that totals the revenue to 4,200.90">
+          <div class="px-head"><span class="px-eyebrow">Knowledge · sales.csv</span><span class="px-title">Typed <i>table</i></span></div>
+          <table class="px-table">
+            <thead><tr><th>week</th><th>region</th><th>revenue</th></tr></thead>
+            <tbody><tr><td>W1</td><td>North</td><td>1,200.50</td></tr><tr><td>W1</td><td>South</td><td>1,400.00</td></tr><tr><td>W2</td><td>North</td><td>1,600.40</td></tr></tbody>
+          </table>
+          <pre class="px-code" style="margin-top:14px"><b>SELECT</b> SUM(revenue) AS total FROM data</pre>
+          <div class="px-row ev__total" style="margin-top:12px"><span class="px-badge px-badge--ok">exact</span><span class="px-small" style="color:#0d0d0c">total 4,200.90</span></div>
+        </div>
+        <div class="span-6 ui px px-card ev__wide" role="img" aria-label="The semantic layer checking a request: buyers is a distinct count kept at order and day, so summing it up to the week is flagged">
+          <div class="px-head"><span class="px-eyebrow">Semantic layer · validate</span><span class="px-title">buyers by <i>week</i></span></div>
+          <table class="px-table">
+            <thead><tr><th>metric</th><th>type</th><th>grain</th></tr></thead>
+            <tbody><tr><td>revenue</td><td>sum</td><td>order/day</td></tr><tr><td>buyers</td><td>count_distinct</td><td>order/day</td></tr></tbody>
+          </table>
+          <div class="px-row" style="margin-top:14px;align-items:flex-start;flex-wrap:nowrap"><span class="px-badge px-badge--warn">flagged</span><span class="px-small">Summing a distinct count from day to week counts a buyer once per day.</span></div>
+          <div class="px-row" style="margin-top:10px;align-items:flex-start;flex-wrap:nowrap"><span class="px-badge px-badge--ok">valid</span><span class="px-small">revenue by week</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ARTICLE 5, the dark band: what Praxis reads and builds, four cards: the connectors as real icons, specialists, new skills, praxis code -->
+  <section class="section g2 ground-inverse" id="platform" aria-labelledby="platform-h">
+    <div class="wrap">
+      <div class="group">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="platform-h">Praxis connects to your systems</h2>
+        <p class="art__links"><a class="link" href="/app/skills">Open Skills</a><a class="link" href="/app/agents">Open Agents</a><a class="link" href="/app/code">Open Code</a></p>
+      </div></div>
+        <div class="grid">
+          <article class="card card--row span-6 m-nolift" id="connectors">
+            <h3>Reads the systems you already run</h3>
+            <p>Prometheus, PostgreSQL, Slack, GitHub and any MCP server. A connector without its credential stays off.</p>
+            <div class="panel panel--flush">
+              <div class="conn" role="img" aria-label="Connectors Praxis reads from: Prometheus, PostgreSQL, Slack, GitHub, MCP servers, GraphQL, MongoDB and Elasticsearch"><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/prometheus.svg" alt="" width="22" height="22" loading="lazy" decoding="async">Prometheus</span><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/postgres.svg" alt="" width="22" height="22" loading="lazy" decoding="async">PostgreSQL</span><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/slack.svg" alt="" width="22" height="22" loading="lazy" decoding="async">Slack</span><span class="ic-chip ic-chip--lg"><img class="ic ic-ink" src="assets/icons/github.svg" alt="" width="22" height="22" loading="lazy" decoding="async">GitHub</span><span class="ic-chip ic-chip--lg"><img class="ic ic-ink" src="assets/icons/mcp.svg" alt="" width="22" height="22" loading="lazy" decoding="async">MCP</span><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/graphql.svg" alt="" width="22" height="22" loading="lazy" decoding="async">GraphQL</span><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/mongodb.svg" alt="" width="22" height="22" loading="lazy" decoding="async">MongoDB</span><span class="ic-chip ic-chip--lg"><img class="ic" src="assets/icons/elasticsearch.svg" alt="" width="22" height="22" loading="lazy" decoding="async">Elasticsearch</span></div>
+            </div>
+          </article>
+          <article class="card card--row span-6 m-nolift" id="specialists">
+            <h3>Hands steps to specialists, read-only</h3>
+            <p>sql_analyst and chart_designer take delegated steps; a reviewer checks each acceptance criterion.</p>
+            <div class="panel panel--flush">
+              <div class="stage"><div class="at-rise fit" style="--fit-max: 360px; --ax: max(24px, 50% - 180px); --ay: 40px; --ay-sm: 16px">
+                <div class="ui ui-panel ui-checks" data-ui="checklist">
+                  <div class="ui-checks__head">
+                    <div class="ui-title">chart_designer · review</div>
+                    <span class="ui-spacer"></span>
+                    <div class="ui-meta" data-checks-count>3 of 3</div>
+                  </div>
+                  <div class="ui-checks__bar"><i data-checks-bar style="--k:1"></i></div>
+                  <ul class="ui-checks__list">
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Chart revenue by week</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Check: succeeded</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Check: has_evidence</span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row span-6 m-nolift" id="skills">
+          <h3>Writes the skill it lacks, then waits</h3>
+          <p>New code passes its self-test in a container with no network, then waits for approval of its exact hash.</p>
+          <div class="panel panel--flush">
+            <div class="stage"><div class="at-rise fit" style="--fit-max: 400px; --ax: max(24px, 50% - 200px); --ay: 28px; --ay-sm: 16px">
+              <div class="ui ui-notify" data-ui="notify">
+                <ul class="ui-notify__list" data-notify-list>
+                  <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M8 2.5v5l3 1.5"/><circle cx="8" cy="8" r="5.5"/></svg></span><span class="ui-note__text"><span class="ui-note__title">fib_eleven waits for you<time>now</time></span><span class="ui-note__body">Approve version 1 to let tasks use it</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Open</span></li>
+                  <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Self-test passed<time>1m</time></span><span class="ui-note__body">Docker, no network, read-only root</span></span></li>
+                  <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Code written<time>2m</time></span><span class="ui-note__body">No existing skill fit the task</span></span></li>
+                </ul>
+              </div>
+            </div></div>
+          </div>
+        </article>
+        <article class="card card--row span-6 m-nolift" id="code">
+          <h3>Edits code in your repo with praxis code</h3>
+          <p>Permission modes, hooks, checkpoints you can rewind and plugins, shipped in the same package.</p>
+          <div class="panel panel--flush">
+            <div class="stage"><div class="at-rise fit" style="--fit-max: 460px; --ax: max(24px, 50% - 230px); --ay: 36px; --ay-sm: 16px">
+              <div class="ui ui-panel ui-term" data-ui="terminal-run">
+                <div class="ui-term__head">
+                  <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="ui-term__title">shop/api</span>
+                  <span class="ui-meta">mode: default</span>
+                  <span class="ui-spacer"></span>
+                  <span class="ui-chip ui-chip--plain ui-term__branch"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.6-6 1.8-6 4"/></svg>main</span>
+                </div>
+                <div class="ui-term__screen" data-term-screen>
+                  <div class="ui-term__track" data-term-track>
+                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/<span class="ui-term__up">shop/</span>api</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>praxis code -p "fix failing test"</span></div>
+                    <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>3 of 3 steps</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">read tests/test_cart.py</span><span class="ui-term__n">allowed</span><span class="ui-term__t">0.2s</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">edit cart/totals.py</span><span class="ui-term__n">you said yes</span><span class="ui-term__t">1.4s</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">bash pytest -q</span><span class="ui-term__n">rule: allow</span><span class="ui-term__t">3.1s</span></div>
+                    <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
+                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Checkpoint</span><span class="ui-term__val">saved</span><span class="ui-term__dim">(/rewind)</span></div>
+                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Tests</span><span class="ui-term__val">41 passed</span><span class="ui-term__dim">(41)</span></div>
+                    <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">in 6.2s</span></div>
+                    <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/<span class="ui-term__up">shop/</span>api</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
+                  </div>
+                </div>
+              </div>
+            </div></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ARTICLE 6: running it, the commands from the README, the real icons of what it runs on -->
+  <section class="section" id="run" aria-labelledby="run-h">
+    <div class="wrap">
+      <div class="grid"><div class="span-6 start-4 art">
+        <h2 id="run-h">Run Praxis yourself</h2>
+        <p>Praxis runs on your servers with Python 3.11, Docker and PostgreSQL; Liquibase applies the schema. Version 0.1.0 is open source under the MIT licence.</p>
+        <p>Queued tasks run on PgQueuer workers with retries; schedules start tasks on a cron.</p>
+        <p class="art__links"><a class="link" href="/app/schedules">Open Schedules</a><a class="link" href="/app/alerts">Open Alerts</a><a class="link" href="/app/observability">Open Observability</a><a class="link" href="/app/settings">Open Settings</a><a class="link" href="https://github.com/ShreyashDarade/praxis-ai-agent-platform">Read the docs</a></p>
+      </div></div>
+      <div class="grid ev run__media">
+        <div class="span-6 run__term">
+          <div class="ui px-term" role="img" aria-label="The four commands that start Praxis: docker compose up -d, pip install -e ., python -m praxis.cli init, and uvicorn praxis.api.main:app --port 8077">
+          <div class="px-term__bar" aria-hidden="true"><i></i><i></i><i></i><span>praxis — install</span></div>
+          <div><b>docker</b> compose up -d</div>
+          <div><b>pip</b> install -e .</div>
+          <div><b>python</b> -m praxis.cli init</div>
+          <div><b>uvicorn</b> praxis.api.main:app --port 8077</div>
+          <div class="px-term__out">Uvicorn running on http://127.0.0.1:8077 · console at /app</div>
+        </div>
+        </div>
+        <div class="span-6 ui px px-card run__wide" role="img" aria-label="The health check: PostgreSQL, Prometheus, Docker and GitHub reachable; Slack unavailable because its token is not set">
+          <div class="px-head"><span class="px-eyebrow">GET /health</span><span class="px-title">Every <i>component</i></span></div>
+          <div class="hl__row"><img class="ic" src="assets/icons/postgres.svg" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="hl__name">PostgreSQL<span class="px-meta">database</span></span><span class="px-badge px-badge--ok">reachable</span></div><div class="hl__row"><img class="ic" src="assets/icons/prometheus.svg" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="hl__name">Prometheus<span class="px-meta">connector</span></span><span class="px-badge px-badge--ok">reachable</span></div><div class="hl__row"><img class="ic" src="assets/icons/docker.svg" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="hl__name">Docker<span class="px-meta">sandbox</span></span><span class="px-badge px-badge--ok">reachable</span></div><div class="hl__row"><img class="ic ic-ink" src="assets/icons/github.svg" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="hl__name">GitHub<span class="px-meta">connector</span></span><span class="px-badge px-badge--ok">reachable</span></div><div class="hl__row"><img class="ic" src="assets/icons/slack.svg" alt="" width="20" height="20" loading="lazy" decoding="async"><span class="hl__name">Slack<span class="px-meta">connector · no token</span></span><span class="px-badge px-badge--warn">unavailable</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing footer--statement g2m" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Run your first task in the Praxis Console</h2><p class="t-lead">Version 0.1.0, MIT licence. It runs on your own servers.</p></div>
+        <a class="btn btn--primary" href="/app/">Open the console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word wm" aria-hidden="true"><span class="wm-model">Praxis</span>&nbsp;<span class="wm-title">Console</span></p>
+    </div>
+    <div class="closing__links">
+      <!-- the console's own map, grouped as its rail is (frontend/src/layout/nav.ts) -->
+      <div class="grid">
+        <div class="span-2 footer__col"><h3>Run</h3><ul><li><a href="/app/">Overview</a></li><li><a href="/app/tasks">Tasks</a></li><li><a href="/app/tasks/new">New task</a></li><li><a href="/app/conversations">Conversations</a></li><li><a href="/app/investigations">Investigations</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Know</h3><ul><li><a href="/app/knowledge">Knowledge</a></li><li><a href="/app/memory">Memory</a></li><li><a href="/app/semantic">Semantic layer</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Build</h3><ul><li><a href="/app/skills">Skills</a></li><li><a href="/app/agents">Agents</a></li><li><a href="/app/dashboards">Dashboards</a></li><li><a href="/app/schedules">Schedules</a></li><li><a href="/app/code">Code</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Govern</h3><ul><li><a href="/app/admin/users">Admin</a></li><li><a href="/app/alerts">Alerts</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Operate</h3><ul><li><a href="/app/observability">Observability</a></li><li><a href="/app/settings">Settings</a></li><li><a href="/app/login">Sign in</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Project</h3><ul><li><a href="https://github.com/ShreyashDarade/praxis-ai-agent-platform">Read the docs</a></li><li><a href="https://github.com/ShreyashDarade/praxis-ai-agent-platform/blob/main/LICENSE">MIT licence</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Praxis</span>
+        <div class="socials"></div>
+        <span class="credits">Product names and logos are trademarks of their owners</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="js/praxis-sky.js"></script>
+</body>
+</html>

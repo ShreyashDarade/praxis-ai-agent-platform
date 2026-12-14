@@ -25,12 +25,14 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     WebSocket,
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 
 from praxis.api import container
 from praxis.api.dependencies import authorize_resource_or_404, require
@@ -60,6 +62,7 @@ class IntentRequest(BaseModel):
         if not value.strip():
             raise ValueError("text must not be blank")
         return value
+
     # Phase 11 (spec §16.2's literal example payload: `{"text": "...",
     # "connector": "customer-db"}`) - optional, forwarded verbatim to
     # `Orchestrator.start_task`'s own `connector_name` (see its
@@ -198,6 +201,59 @@ async def webhook_alert(request: Request) -> dict[str, Any]:
     return await _submit(intent_text, principal=SYSTEM_PRINCIPAL)
 
 
+_TASK_STATUSES = (
+    "pending",
+    "planning",
+    "running",
+    "awaiting_approval",
+    "awaiting_clarification",
+    "completed",
+    "failed",
+    "cancelled",
+)
+
+
+@router.get("/tasks")
+async def list_tasks(
+    principal: Annotated[Principal, Depends(require(Permission.TASK_READ))],
+    status: Annotated[str | None, Query(description="filter by task status")] = None,
+    conversation_id: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """The caller's tenant's tasks, newest first (summary rows only; the
+    full state is `GET /tasks/{task_id}`)."""
+    if status is not None and status not in _TASK_STATUSES:
+        raise HTTPException(status_code=422, detail=f"status must be one of {list(_TASK_STATUSES)}")
+    query = select(Task).where(Task.tenant_id == principal.tenant_id)
+    if status is not None:
+        query = query.where(Task.status == status)
+    if conversation_id is not None:
+        query = query.where(Task.conversation_id == conversation_id)
+    query = query.order_by(Task.created_at.desc()).limit(limit)
+    store = PostgresStore(Settings())
+    try:
+        async with store.session() as session:
+            rows = (await session.execute(query)).scalars().all()
+    finally:
+        await store.dispose()
+    return {
+        "tasks": [
+            {
+                "id": t.id,
+                "intent_text": t.intent_text,
+                "status": t.status,
+                "mode": t.mode,
+                "conversation_id": t.conversation_id,
+                "connector_name": t.connector_name,
+                "awaiting": (t.pending_input or {}).get("kind") if t.pending_input else None,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+                "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+            }
+            for t in rows
+        ]
+    }
+
+
 @router.get("/tasks/{task_id}")
 async def get_task(
     task_id: str,
@@ -226,6 +282,12 @@ async def get_task(
     )
 
     return {
+        "id": task.id,
+        "intent_text": task.intent_text,
+        "conversation_id": task.conversation_id,
+        "connector_name": task.connector_name,
+        "created_at": task.created_at.isoformat() if task.created_at else None,
+        "updated_at": task.updated_at.isoformat() if task.updated_at else None,
         "status": task.status,
         "mode": task.mode,
         "checklist": task.checklist,
@@ -428,9 +490,11 @@ async def stream_task(websocket: WebSocket, task_id: str) -> None:
         # rather than accepting and then hanging up.
         principal: Principal = SYSTEM_PRINCIPAL
         if settings.auth_enabled:
+            # Browsers cannot set headers on a WebSocket, so the web console
+            # sends the key as the second subprotocol: `["praxis", "<key>"]`.
             credential = extract_credential(
                 websocket.headers.get("x-api-key"), websocket.headers.get("authorization")
-            )
+            ) or _subprotocol_credential(websocket)
             try:
                 principal = await authenticate_api_key(store, credential)
             except AuthenticationError:
@@ -446,7 +510,7 @@ async def stream_task(websocket: WebSocket, task_id: str) -> None:
             await websocket.close(code=4404, reason=f"no task with id '{task_id}'")
             return
 
-        await websocket.accept()
+        await websocket.accept(subprotocol=_SUBPROTOCOL if _offers_subprotocol(websocket) else None)
         queue = task_event_bus.subscribe(task_id)
         # A task paused on `awaiting_approval`/`awaiting_clarification`
         # (spec §8) is real, but *not* terminal - this route must keep
@@ -498,6 +562,27 @@ async def stream_task(websocket: WebSocket, task_id: str) -> None:
             await websocket.close(code=1000)
     finally:
         await store.dispose()
+
+
+_SUBPROTOCOL = "praxis"
+
+
+def _offered_subprotocols(websocket: WebSocket) -> list[str]:
+    raw = websocket.headers.get("sec-websocket-protocol") or ""
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def _offers_subprotocol(websocket: WebSocket) -> bool:
+    return _SUBPROTOCOL in _offered_subprotocols(websocket)
+
+
+def _subprotocol_credential(websocket: WebSocket) -> str | None:
+    """The key a browser sent as `new WebSocket(url, ["praxis", key])`."""
+    offered = _offered_subprotocols(websocket)
+    if _SUBPROTOCOL not in offered:
+        return None
+    rest = [p for p in offered if p != _SUBPROTOCOL]
+    return rest[0] if rest else None
 
 
 async def _wait_for_client_disconnect(websocket: WebSocket) -> None:

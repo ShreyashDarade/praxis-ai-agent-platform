@@ -20,7 +20,7 @@ from __future__ import annotations
 import mimetypes
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
 from praxis.api import container
@@ -30,11 +30,52 @@ from praxis.ingestion.parsers import registry as parser_registry
 from praxis.ingestion.pipeline import ingest
 from praxis.persistence.blob_store import LocalBlobStore, is_key_in_tenant
 from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import Attachment
 from praxis.persistence.vector_store import PgVectorStore
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
 router = APIRouter()
+
+
+@router.get("/attachments")
+async def list_attachments(
+    principal: Annotated[Principal, Depends(require(Permission.ATTACHMENT_READ))],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """The tenant's uploaded files, newest first."""
+    from sqlalchemy import select
+
+    store = PostgresStore(Settings())
+    try:
+        async with store.session() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Attachment)
+                        .where(Attachment.tenant_id == principal.tenant_id)
+                        .order_by(Attachment.uploaded_at.desc())
+                        .limit(limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+    finally:
+        await store.dispose()
+    return {
+        "attachments": [
+            {
+                "id": a.id,
+                "source": a.source,
+                "mime_type": a.mime_type,
+                "size_bytes": a.size_bytes,
+                "status": a.status,
+                "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None,
+            }
+            for a in rows
+        ]
+    }
 
 
 @router.post("/attachments", status_code=201)

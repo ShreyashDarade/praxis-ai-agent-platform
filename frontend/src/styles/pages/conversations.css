@@ -1,0 +1,50 @@
+/* Conversation thread: additions to the shared .thread / .msg / .composer classes. Tokens only. */
+
+.conv-thread { padding-bottom: var(--s4); }
+
+.msg .who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.msg.user .who { justify-content: flex-end; }
+.msg .who a { color: var(--ink-3); text-underline-offset: 3px; }
+.msg .who a:hover { color: var(--ink); }
+.msg .who .mono { font-size: 12px; }
+
+.msg-outbox .bubble { opacity: 0.72; }
+
+.msg.working .bubble { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); white-space: normal; }
+.msg.working .meta a { color: var(--accent); text-underline-offset: 3px; }
+
+.attach-note { display: inline-flex; align-items: center; gap: 6px; }
+.msg.user .attach-note { justify-self: end; }
+
+/* Evidence and limitations under a reply */
+.msg-extra { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s2) var(--s4); background: var(--bg); }
+.msg-extra > summary { cursor: pointer; padding: 6px 0; font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: 500; color: var(--ink-2); }
+.msg-extra > summary:hover { color: var(--ink); }
+.msg-extra[open] > summary { margin-bottom: var(--s3); }
+.msg-extra.limits { border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+.evidence-list { list-style: none; margin: 0 0 var(--s2); padding: 0; display: grid; gap: var(--s4); }
+.evidence-list > li { display: grid; gap: var(--s2); min-width: 0; }
+.limitations-list { margin: 0 0 var(--s2); padding-left: var(--s5); display: grid; gap: var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.limitations-list li { overflow-wrap: anywhere; }
+
+/* Composer */
+.composer { margin-top: var(--s5); padding-bottom: var(--s4); border-top: 1px solid var(--line); z-index: 5; }
+.composer .textarea { min-height: 88px; }
+.composer-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3); }
+
+.file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.file-chip {
+  display: inline-flex; align-items: center; gap: var(--s2); max-width: 100%;
+  min-height: 36px; padding: 0 var(--s1) 0 var(--s3);
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface);
+  font-size: var(--fs-meta); line-height: var(--lh-meta);
+}
+.file-chip .spinner { width: 14px; height: 14px; flex: none; }
+.file-chip > svg { flex: none; }
+.file-chip.ready > svg { color: var(--ok); }
+.file-chip.failed { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.file-chip.failed > svg { color: var(--bad); }
+.file-chip .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.file-chip .state { color: var(--ink-3); white-space: nowrap; }
+.file-chip.failed .state { color: var(--bad); }
+.upload-error { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--bad); overflow-wrap: anywhere; }

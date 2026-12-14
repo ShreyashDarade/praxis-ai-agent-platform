@@ -45,7 +45,7 @@ from praxis.llm.catalogue import LLMCatalogue
 from praxis.llm.prompt_manager import PromptManager
 
 _PLAN_PROMPT_NAME = "plan_intent"
-_PLAN_PROMPT_VERSION = "v3"
+_PLAN_PROMPT_VERSION = "v4"
 
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
 
@@ -116,6 +116,7 @@ class Planner:
         prior_failures: str = "",
         prior_episodes: str = "",
         refuted_claims: str = "",
+        synthesis_available: bool = True,
     ) -> list[PlanStep]:
         # inputs/outputs are formatted to a plain string here, in Python,
         # rather than with a nested {% for %} inside the template: Jinja's
@@ -160,6 +161,10 @@ class Planner:
             # Structured where `prior_failures` is prose: which steps
             # are dead ends, which worked, which were never reached.
             refuted_claims=refuted_claims,
+            # Whether an unknown skill name can become a synthesized skill.
+            # When it cannot, the prompt forbids inventing names and asks
+            # for an explicit `cannot_fulfil` step instead.
+            synthesis_available=synthesis_available,
             skills=[
                 {
                     "name": skill.name,
@@ -172,6 +177,11 @@ class Planner:
         )
         response = await self._catalogue.complete("planning", prompt)
         return parse_plan_response(response)
+
+
+# The step a planner returns when no available skill can do the job and none
+# can be synthesized (plan prompt v4).
+CANNOT_FULFIL = "cannot_fulfil"
 
 
 def _format_params(params: dict[str, str]) -> str:

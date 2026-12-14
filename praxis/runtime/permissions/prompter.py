@@ -11,7 +11,7 @@ class PermissionRequest:
     target: str
     description: str
     reason: str
-    kind: str = "tool"  # tool | plan
+    kind: str = "tool"  # tool | plan | question
 
 
 @dataclass

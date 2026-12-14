@@ -1,0 +1,13 @@
+/* Agents: catalogue cards. Tokens only. */
+.agent-card { display: grid; align-content: start; }
+.agent-name { font-family: var(--font-mono); font-size: var(--fs-body); line-height: var(--lh-body); letter-spacing: 0; overflow-wrap: anywhere; }
+.agent-desc { color: var(--ink-2); }
+.agent-h { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 500; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
+.agent-facts { margin: 0; display: grid; gap: var(--s3); }
+.agent-facts > div { display: grid; gap: var(--s1); }
+.agent-facts dt { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.agent-facts dd { margin: 0; }
+.agent-budget { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2) var(--s3); padding: var(--s3); background: var(--surface); border-radius: var(--r-sm); }
+.agent-budget > div { display: grid; gap: 2px; min-width: 0; }
+.agent-budget dt { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.agent-budget dd { margin: 0; font-size: var(--fs-dense); line-height: var(--lh-dense); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

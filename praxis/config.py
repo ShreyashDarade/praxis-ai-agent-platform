@@ -8,6 +8,19 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class PostgresDatabaseConfig(BaseModel):
+    """One entry in ``Settings.postgres_databases``: a PostgreSQL database to
+    register as a read-only connector (dashboards, connector queries, tasks).
+
+    ``dsn`` is an asyncpg DSN (``postgresql://user:pass@host:5432/db``). Use a
+    database role with read-only grants: the connector refuses writes, and a
+    read-only role makes that true at the database as well.
+    """
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    dsn: str = Field(min_length=1)
+
+
 class MCPServerConfig(BaseModel):
     """One entry in ``Settings.mcp_servers``: everything needed to build one
     ``MCPConnector`` (spec §6's "register it as an MCP server ... no core
@@ -480,6 +493,11 @@ class Settings(BaseSettings):
     tavily_api_key: str | None = Field(
         default=None, description="Tavily search API key for TavilySearchProvider"
     )
+    # Which engine `web_search` uses. "auto": Tavily when a key is set,
+    # otherwise DuckDuckGo (keyless, via the `ddgs` library).
+    web_search_provider: Literal["auto", "tavily", "duckduckgo"] = Field(
+        default="auto", description="Search engine for web_search: auto, tavily or duckduckgo"
+    )
 
     # The explicit, off-by-default deployment toggle for the web tools
     # AS A GROUP (spec §7) - `web_search`/`web_read`/`web_crawl` self-
@@ -518,6 +536,12 @@ class Settings(BaseSettings):
     mcp_servers: list[MCPServerConfig] = Field(
         default_factory=list,
         description="MCP servers to register as connectors; see MCPServerConfig",
+    )
+    # PostgreSQL databases to query (read-only), one connector each, e.g.
+    # PRAXIS_POSTGRES_DATABASES='[{"name": "warehouse", "dsn": "postgresql://ro@db/wh"}]'.
+    postgres_databases: list[PostgresDatabaseConfig] = Field(
+        default_factory=list,
+        description="PostgreSQL databases to register as read-only connectors",
     )
 
     # Which model serves which purpose. Empty means the catalogue's own

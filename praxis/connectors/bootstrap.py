@@ -48,6 +48,7 @@ import praxis.connectors as _connectors_pkg
 from praxis.config import Settings
 from praxis.connectors import factory
 from praxis.connectors.mcp.mcp_connector import MCPConnector
+from praxis.connectors.postgres.postgres_connector import PostgresConnector
 from praxis.connectors.registry import ConnectorRegistry
 from praxis.connectors.resilience import (
     ConnectorResilience,
@@ -157,6 +158,12 @@ def build_registry(settings: Settings) -> ConnectorRegistry:
     # list - so registering server #2, #3, ... never touches this
     # function again, same "no core code change" property the
     # self-registering factories above give the four Phase 2 connectors.
+    # Third pass, same data-driven shape: one read-only PostgresConnector per
+    # configured database (the generic connector has no single global DSN to
+    # gate a self-registering factory on, so it is configured as a list).
+    for database in settings.postgres_databases:
+        _register(PostgresConnector(database.dsn, name=database.name, read_only=True))
+
     for server in settings.mcp_servers:
         _register(
             MCPConnector(

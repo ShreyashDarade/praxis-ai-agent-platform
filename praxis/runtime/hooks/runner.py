@@ -72,6 +72,19 @@ class HookRunner:
     def set_cwd(self, cwd: Path) -> None:
         self._cwd = cwd
 
+    def configured(self) -> dict[str, list[dict]]:
+        """Configured hook commands per event (events without hooks are left out)."""
+        out: dict[str, list[dict]] = {}
+        for event in EVENTS:
+            rows = [h.model_dump() for h in getattr(self._config, event, [])]
+            rows += [
+                {"command": f"(in-process) {name}", "matcher": "*"}
+                for name, _ in self._callables[event]
+            ]
+            if rows:
+                out[event] = rows
+        return out
+
     def register(self, event: str, hook: InProcessHook, matcher: str = "*") -> None:
         self._callables[event].append((matcher, hook))
 

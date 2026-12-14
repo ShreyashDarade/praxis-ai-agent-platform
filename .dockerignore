@@ -13,3 +13,9 @@ tests
 docs
 demo
 scripts
+
+frontend/node_modules
+frontend/site/.taste-skill
+frontend/site/shots
+praxis/web/console
+praxis/web/site

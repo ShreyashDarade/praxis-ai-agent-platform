@@ -1,0 +1,9 @@
+/* Semantic layer: result tables and issue list. Tokens only. */
+.sem-h { font-size: var(--fs-body); line-height: var(--lh-body); }
+.sem-table td { vertical-align: top; }
+.sem-expr { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.sem-issues { gap: var(--s2); }
+.sem-issue { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.sem-glossary { margin: 0; display: grid; gap: var(--s3); }
+.sem-glossary dt { font-weight: 500; font-size: var(--fs-dense); }
+.sem-glossary dd { margin: 0; color: var(--ink-2); }
