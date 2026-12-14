@@ -17,6 +17,7 @@ Both produce a `PolicyDecision` rather than a bare bool, because every
 decision - allow *and* deny - is written to the audit log with its
 reason (`praxis.security.audit`).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -57,6 +58,8 @@ class Permission(str, Enum):
     # Administration
     TENANT_ADMIN = "tenant:admin"
     AUDIT_READ = "audit:read"
+    # The engineering runtime mounted at /code (local files and shell): admin-only.
+    CODE_EXECUTE = "code:execute"
 
 
 class Role(str, Enum):

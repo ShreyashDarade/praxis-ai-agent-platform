@@ -28,6 +28,7 @@ unavailable, the deterministic summary is still returned with full
 evidence attached. An answer without prose is worse than one with it,
 and far better than a 500.
 """
+
 from __future__ import annotations
 
 import json
@@ -144,14 +145,12 @@ def deterministic_answer(
     information.
     """
     if evidence and not errors:
-        text = (
-            f"Completed {len(evidence)} step(s) for: {intent_text}\n\n"
-            + "\n\n".join(f"- {e.skill}: {e.summary}" for e in evidence)
+        text = f"Completed {len(evidence)} step(s) for: {intent_text}\n\n" + "\n\n".join(
+            f"- {e.skill}: {e.summary}" for e in evidence
         )
     elif evidence:
-        text = (
-            f"Partially completed: {intent_text}\n\n"
-            + "\n\n".join(f"- {e.skill}: {e.summary}" for e in evidence)
+        text = f"Partially completed: {intent_text}\n\n" + "\n\n".join(
+            f"- {e.skill}: {e.summary}" for e in evidence
         )
     else:
         text = f"No step produced a result for: {intent_text}"
@@ -185,9 +184,10 @@ async def compose_answer(
             limitations=["No step produced a result."],
         )
 
-    evidence_block = "\n\n".join(
-        f"Step {e.step} ({e.skill}):\n{e.summary}" for e in evidence
-    ) or "(no step produced a result)"
+    evidence_block = (
+        "\n\n".join(f"Step {e.step} ({e.skill}):\n{e.summary}" for e in evidence)
+        or "(no step produced a result)"
+    )
 
     try:
         prompt = prompt_manager.render(

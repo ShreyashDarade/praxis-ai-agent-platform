@@ -5,7 +5,7 @@ item transitions and any new `ClarificationRequest` the instant it's
 raised").
 
 A single process-global `TaskEventBus` instance (`task_event_bus`,
-constructed once below) is shared between `praxis.core.orchestrator.
+constructed once below) is shared between `praxis.orchestration.orchestrator.
 Orchestrator` (the publisher - see its `_publish_state`, called right
 after every commit that changes a `Task`'s `status`/`checklist`/
 `pending_input`/`result`) and the `WS /tasks/{id}/stream` route in
@@ -26,6 +26,7 @@ will still get the *next* event, and the route's own re-read of current
 state on connect means no subscriber is ever stuck believing a stale
 status forever).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -35,7 +36,7 @@ from typing import Any, Protocol
 
 class _TaskLike(Protocol):
     """What `task_state_snapshot` needs - satisfied by the real
-    `praxis.memory.models.Task` ORM instance, with no import-time
+    `praxis.persistence.models.Task` ORM instance, with no import-time
     dependency on it (keeps this module usable from anywhere without
     pulling in the whole memory/models stack)."""
 
@@ -95,9 +96,8 @@ class TaskEventBus:
 
 # The process-global bus `Orchestrator` publishes to by default (see its
 # `event_bus` constructor parameter) and the WS route subscribes to -
-# mirrors `praxis.agents.skill_registry`'s own module-level singleton
+# mirrors `praxis.capabilities.registry`'s own module-level singleton
 # posture, for the same reason: both the API's request handlers and the
 # Orchestrator singleton (`praxis.api.main._get_orchestrator`) must
 # genuinely share the one instance, not each get their own.
 task_event_bus = TaskEventBus()
-

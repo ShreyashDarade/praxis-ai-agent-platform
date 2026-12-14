@@ -28,6 +28,7 @@ to trust it (`confidence`), and superseding an entry *supersedes*
 rather than deletes, so a correction leaves an auditable trail of
 what was previously believed.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -38,8 +39,8 @@ from typing import Any
 import structlog
 from sqlalchemy import and_, or_, select
 
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import DEFAULT_TENANT_ID, MemoryEntry
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import DEFAULT_TENANT_ID, MemoryEntry
 
 _logger = structlog.get_logger(__name__)
 
@@ -211,10 +212,14 @@ class MemoryStore:
 
         async with self._store.session() as session:
             previous = (
-                await session.execute(
-                    self._scoped_query(key=key, kind=kind, scope=scope, include_expired=True)
+                (
+                    await session.execute(
+                        self._scoped_query(key=key, kind=kind, scope=scope, include_expired=True)
+                    )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
 
             entry = MemoryEntry(
                 tenant_id=scope.tenant_id,
@@ -315,11 +320,7 @@ class MemoryStore:
                 )
             )
 
-        return (
-            select(MemoryEntry)
-            .where(and_(*conditions))
-            .order_by(MemoryEntry.created_at.desc())
-        )
+        return select(MemoryEntry).where(and_(*conditions)).order_by(MemoryEntry.created_at.desc())
 
     @staticmethod
     def _to_memory(entry: MemoryEntry) -> Memory:
@@ -361,10 +362,14 @@ class MemoryStore:
         """
         async with self._store.session() as session:
             rows = (
-                await session.execute(
-                    self._scoped_query(kind=kind, scope=scope, key=key).limit(limit)
+                (
+                    await session.execute(
+                        self._scoped_query(kind=kind, scope=scope, key=key).limit(limit)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         memories = [self._to_memory(row) for row in rows]
         memories = [m for m in memories if m.confidence >= min_confidence]
@@ -372,36 +377,34 @@ class MemoryStore:
             memories = [m for m in memories if m.is_trusted]
         return memories
 
-    async def recall_one(
-        self, *, scope: MemoryScope, kind: MemoryKind, key: str
-    ) -> Memory | None:
+    async def recall_one(self, *, scope: MemoryScope, kind: MemoryKind, key: str) -> Memory | None:
         found = await self.recall(scope=scope, kind=kind, key=key, limit=1)
         return found[0] if found else None
 
-    async def history(
-        self, *, scope: MemoryScope, kind: MemoryKind, key: str
-    ) -> list[Memory]:
+    async def history(self, *, scope: MemoryScope, kind: MemoryKind, key: str) -> list[Memory]:
         """Every version of one memory, including superseded ones.
 
         What makes correction auditable rather than destructive.
         """
         async with self._store.session() as session:
             rows = (
-                await session.execute(
-                    self._scoped_query(
-                        kind=kind,
-                        scope=scope,
-                        key=key,
-                        include_expired=True,
-                        include_superseded=True,
+                (
+                    await session.execute(
+                        self._scoped_query(
+                            kind=kind,
+                            scope=scope,
+                            key=key,
+                            include_expired=True,
+                            include_superseded=True,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         return [self._to_memory(row) for row in rows]
 
-    async def forget(
-        self, *, scope: MemoryScope, kind: MemoryKind, key: str
-    ) -> int:
+    async def forget(self, *, scope: MemoryScope, kind: MemoryKind, key: str) -> int:
         """Hard-deletes every version of a memory.
 
         Genuinely deletes, unlike correction: this is the
@@ -410,16 +413,20 @@ class MemoryStore:
         """
         async with self._store.session() as session:
             rows = (
-                await session.execute(
-                    self._scoped_query(
-                        kind=kind,
-                        scope=scope,
-                        key=key,
-                        include_expired=True,
-                        include_superseded=True,
+                (
+                    await session.execute(
+                        self._scoped_query(
+                            kind=kind,
+                            scope=scope,
+                            key=key,
+                            include_expired=True,
+                            include_superseded=True,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for row in rows:
                 await session.delete(row)
             await session.commit()

@@ -21,9 +21,10 @@ otherwise unbounded:
   running and writing. The registry tracks parentage so descendants
   can be cancelled as a set.
 
-Descendant *cost* limits live in `praxis.agents.budget` (they are a
+Descendant *cost* limits live in `praxis.llm.budget` (they are a
 budget concern, tracked on the same rollup ledger), not here.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -138,10 +139,7 @@ class DelegationRegistry:
         """
         if child.depth > self._limits.max_depth:
             raise DelegationLimitError(
-                (
-                    f"delegation depth {child.depth} exceeds the maximum of "
-                    f"{self._limits.max_depth}"
-                ),
+                (f"delegation depth {child.depth} exceeds the maximum of {self._limits.max_depth}"),
                 limit="depth",
                 detail=child.objective[:200],
             )
@@ -149,10 +147,7 @@ class DelegationRegistry:
         parent_id = child.parent_id
         if parent_id is not None:
             parent = self._nodes.get(parent_id)
-            if (
-                parent is not None
-                and len(parent.children) + 1 > self._limits.max_children_per_task
-            ):
+            if parent is not None and len(parent.children) + 1 > self._limits.max_children_per_task:
                 raise DelegationLimitError(
                     (
                         f"task '{parent_id}' already has {len(parent.children)} children, "

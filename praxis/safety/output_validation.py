@@ -24,6 +24,7 @@ Validation failures raise rather than being silently repaired: spec
 a skill that didn't return what it promised has failed, and the step
 should fail with that stated plainly.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -51,9 +52,7 @@ class OutputValidationError(Exception):
         self.actual = actual
 
 
-def validate_skill_output(
-    skill_name: str, declared_outputs: dict[str, str], result: Any
-) -> Any:
+def validate_skill_output(skill_name: str, declared_outputs: dict[str, str], result: Any) -> Any:
     """Validates `result` against `declared_outputs`; returns the
     (possibly normalized) value to record for this step.
 
@@ -93,4 +92,3 @@ def validate_skill_output(
         )
 
     return result
-

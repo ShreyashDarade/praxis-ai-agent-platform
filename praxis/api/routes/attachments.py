@@ -6,14 +6,15 @@
   a rendered chart from `create_chart`).
 
 Both build their own `Settings`/`PostgresStore`/`LocalBlobStore` fresh
-per request - the same posture `praxis.api.main._database_check` takes -
+per request - the same posture `praxis.api.container.database_check` takes -
 so `PRAXIS_DATABASE_URL`/`PRAXIS_BLOB_STORE_ROOT` can differ per test or
 per deployment reload without re-importing this module. The embedder and
 parser registry, in contrast, don't depend on per-request `Settings` and
 are built once, at `praxis.api.main` import time - this module reaches
-that shared instance via `main._embedder` rather than constructing its
+that shared instance via `container.embedder` rather than constructing its
 own.
 """
+
 from __future__ import annotations
 
 import mimetypes
@@ -22,13 +23,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
+from praxis.api import container
 from praxis.api.dependencies import require
 from praxis.config import Settings
 from praxis.ingestion.parsers import registry as parser_registry
 from praxis.ingestion.pipeline import ingest
-from praxis.memory.blob_store import LocalBlobStore, is_key_in_tenant
-from praxis.memory.db import PostgresStore
-from praxis.memory.vector_store import PgVectorStore
+from praxis.persistence.blob_store import LocalBlobStore, is_key_in_tenant
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.vector_store import PgVectorStore
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -60,7 +62,6 @@ async def upload_attachment(
     # ordering. Deferring it to call time removes the cycle without
     # moving the shared embedder out of `main`, which is built once at
     # import time precisely so every request shares one model.
-    from praxis.api import main
 
     try:
         settings = Settings()
@@ -77,7 +78,7 @@ async def upload_attachment(
             source,
             blob_store=blob_store,
             parser_registry=parser_registry,
-            embedder=main._embedder,
+            embedder=container.embedder,
             vector_store=vector_store,
             db=db,
             tenant_id=principal.tenant_id,
@@ -121,14 +122,14 @@ async def get_artifact(
     `/`.
 
     `LocalBlobStore` already refuses a `..`-containing/absolute key at
-    the store layer (`ValueError`, see `praxis.memory.blob_store`) - this
+    the store layer (`ValueError`, see `praxis.persistence.blob_store`) - this
     route's only job is to turn that, and a genuinely missing key
     (`FileNotFoundError`), into a clean `400`/`404` rather than letting
     either propagate as an unhandled `500` (spec §12: "never a silent
     no-op or a 500").
 
     **Tenant isolation (Phase 12)**: artifact keys produced by skills are
-    namespaced per tenant (`praxis.memory.blob_store.tenant_artifact_key`),
+    namespaced per tenant (`praxis.persistence.blob_store.tenant_artifact_key`),
     and a key outside the caller's own namespace is reported as 404 -
     never 403, which would confirm another tenant's artifact exists.
     """
@@ -147,4 +148,3 @@ async def get_artifact(
 
     mime_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
     return Response(content=data, media_type=mime_type)
-

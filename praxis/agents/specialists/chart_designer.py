@@ -22,13 +22,14 @@ same chart, which makes a dashboard reproducible and a regression
 visible. It also costs nothing, so a 12-panel dashboard does not make
 12 model calls to answer a question the data already answers.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-from praxis.agents.budget import Budget
 from praxis.agents.contract import SpecialistResult
 from praxis.agents.subagent import AgentContext, AgentManifest, SubAgent, register_agent
+from praxis.llm.budget import Budget
 
 # Above this many distinct categories a bar chart stops being
 # readable; the designer still picks bar but flags the truncation
@@ -115,9 +116,7 @@ class ChartDesignerAgent(SubAgent):
             encoding = {"value": measure}
             rationale = "a single numeric value reads best as a KPI card"
         elif dimensions:
-            dimension = next(
-                (name for name in dimensions if _is_temporal(name)), dimensions[0]
-            )
+            dimension = next((name for name in dimensions if _is_temporal(name)), dimensions[0])
             distinct = len({str(row.get(dimension)) for row in rows})
             if _is_temporal(dimension):
                 chart_type = "line"
@@ -189,4 +188,3 @@ def _describe(chart_type: str, encoding: dict[str, str], rows: list[dict[str, An
 
 
 register_agent(ChartDesignerAgent())
-

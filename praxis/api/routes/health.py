@@ -1,35 +1,56 @@
 # praxis/api/routes/health.py
-"""`GET /health` (spec §14) - split out of `praxis.api.main`, which still
-owns every underlying health-check registration/aggregation this route
-calls into (`register_health_check`, `HEALTH_CHECKS`,
-`run_health_checks`) - this module is just the route surface.
+"""Health, liveness, readiness and metrics routes (spec section 14).
+
+The health-check registry (`register_health_check`, `HEALTH_CHECKS`,
+`run_health_checks`) lives in `praxis.api.container`; this module is only the
+route surface.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+
+from praxis.api import container
+from praxis.observability import prometheus
+from praxis.observability.metrics import metrics
 
 router = APIRouter()
 
 
+@router.get("/livez")
+async def livez() -> dict[str, str]:
+    """Liveness: the process is up and its event loop is answering.
+
+    Deliberately touches no dependency. A liveness probe that checks the
+    database turns a Postgres blip into a restart storm of healthy pods;
+    dependency checks belong to `/readyz`.
+    """
+    return {"status": "alive"}
+
+
+@router.get("/metrics")
+async def prometheus_metrics() -> Response:
+    """Prometheus scrape target over the in-process `MetricsRegistry`.
+
+    Unauthenticated by convention (Prometheus scrapers carry no API key);
+    expose it on the internal network only, never through the public
+    ingress.
+    """
+    return Response(
+        content=prometheus.render(metrics.snapshot()),
+        media_type=prometheus.CONTENT_TYPE,
+    )
+
+
+@router.get("/readyz")
 @router.get("/health")
 async def health() -> JSONResponse:
-    # Imported inside the handlers, not at module scope: `main` imports
-    # this module (to mount the router), so a module-level import here
-    # is a genuine cycle that resolves today only because of import
-    # ordering. Deferring it to call time removes the cycle without
-    # moving any shared state out of `main` - several tests reset
-    # `main._orchestrator` directly, and relocating it would make that
-    # reset silently stop working.
-    from praxis.api import main
-
-    results = await main.run_health_checks()
+    results = await container.run_health_checks()
 
     overall = all(r.healthy for r in results)
     body = {
         "healthy": overall,
-        "components": [
-            {"name": r.name, "healthy": r.healthy, "detail": r.detail} for r in results
-        ],
+        "components": [{"name": r.name, "healthy": r.healthy, "detail": r.detail} for r in results],
     }
     return JSONResponse(content=body, status_code=200 if overall else 503)

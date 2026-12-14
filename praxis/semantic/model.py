@@ -26,6 +26,7 @@ Everything is a frozen dataclass: a semantic definition is a
 declaration, and a caller mutating one at runtime would change what a
 metric means underneath other callers.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -287,9 +288,7 @@ class SemanticLayer:
         try:
             return self._metrics[name]
         except KeyError:
-            raise KeyError(
-                f"no metric named '{name}'; defined: {sorted(self._metrics)}"
-            ) from None
+            raise KeyError(f"no metric named '{name}'; defined: {sorted(self._metrics)}") from None
 
     def dimension(self, name: str) -> Dimension:
         try:
@@ -382,4 +381,3 @@ class SemanticLayer:
             "entities": [entity.to_dict() for entity in self._entities.values()],
             "glossary": [term.to_dict() for term in self._glossary.values()],
         }
-

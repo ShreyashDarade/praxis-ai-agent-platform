@@ -1,5 +1,8 @@
 """Deployment-wide settings (spec §2; §19 step 2 - config validation)."""
+
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,9 +51,65 @@ class Settings(BaseSettings):
     )
     sandbox_timeout_seconds: int = Field(default=30, ge=1, le=300)
 
+    # Database connection pooling. Defaults equal SQLAlchemy's own, so
+    # leaving these unset changes nothing; they exist so a deployment can
+    # size the pool against Postgres's `max_connections` (see
+    # ARCHITECTURE.md §5: replicas x (pool_size + max_overflow) must stay
+    # under it, with headroom for migrations and the CLI).
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=200)
+    db_pool_timeout_seconds: int = Field(default=30, ge=1)
+    # Recycle before a typical PgBouncer/cloud idle cutoff so a pooled
+    # connection is never handed out already closed by the server.
+    db_pool_recycle_seconds: int = Field(default=1800, ge=-1)
+    # One engine (one pool) per process and URL, instead of one per
+    # `PostgresStore(...)`. The API builds a store per request; without
+    # sharing, each request pays a fresh TCP + auth handshake and the
+    # engines that are never disposed leak idle connections. Off by
+    # default because a suite that drops and recreates a database between
+    # cases needs `dispose()` to really close connections; the container
+    # image turns it on.
+    db_shared_engine: bool = Field(default=False)
+
+    # How task execution is scheduled. `inline` (default, unchanged
+    # behaviour) runs a task inside the API request that created it.
+    # `queued` makes the API enqueue and return 202, and a separate
+    # `python -m praxis.cli worker` process runs it, surviving API and
+    # worker restarts (ARCHITECTURE.md section 7).
+    execution_mode: Literal["inline", "queued"] = Field(default="inline")
+    worker_concurrency: int = Field(default=4, ge=1, le=64)
+    # PgQueuer heartbeat timeout: a running job whose worker has not
+    # heartbeated for this long is re-picked by another worker.
+    queue_lease_seconds: int = Field(default=60, ge=5)
+    queue_max_attempts: int = Field(default=3, ge=1, le=20)
+    queue_retry_base_seconds: int = Field(default=5, ge=0)
+    queue_poll_interval_seconds: float = Field(default=1.0, gt=0)
+
+    # Path to the Liquibase CLI used by `praxis init` to apply the schema.
+    # Unset looks for `liquibase` on PATH.
+    liquibase_bin: str | None = Field(
+        default=None, description="Path to the Liquibase executable; unset uses PATH"
+    )
+
+    # Mount the engineering runtime (praxis.runtime: files, shell, agent sessions) at /code.
+    # Off by default. It is only mounted when auth_enabled is also true, and every /code
+    # request then needs a principal with the admin-only `code:execute` permission.
+    code_api_enabled: bool = Field(default=False)
+    code_api_workspace: str | None = Field(
+        default=None,
+        description="Project folder the /code sessions default to (and are confined to)",
+    )
+
+    # OTLP/HTTP endpoint for traces (e.g. http://otel-collector:4318).
+    # Unset keeps the console exporter, the local-development default.
+    otlp_endpoint: str | None = Field(
+        default=None,
+        description="OTLP/HTTP collector base URL; unset exports spans to the console",
+    )
+
     # Phase 7 (Observability, spec §18): "Scheduled health scan
     # (APScheduler, e.g. every 5 min) writes health history to Postgres."
-    # Wired into `praxis.agents.scheduler.Scheduler` by
+    # Wired into `praxis.scheduling.scheduler.Scheduler` by
     # `praxis.api.main`'s module-level setup.
     health_scan_interval_seconds: int = Field(default=300, ge=1)
 
@@ -112,7 +171,7 @@ class Settings(BaseSettings):
     # `pending_approval`: sandbox-validated, catalogued, and visible in
     # the approval queue, but refused at execution until a principal
     # holding `skill:approve` signs off on its exact code hash
-    # (`praxis.agents.publication`).
+    # (`praxis.capabilities.publication`).
     require_skill_approval: bool = Field(
         default=True,
         description="Require human approval before a synthesized skill may be executed",
@@ -424,7 +483,7 @@ class Settings(BaseSettings):
 
     # The explicit, off-by-default deployment toggle for the web tools
     # AS A GROUP (spec §7) - `web_search`/`web_read`/`web_crawl` self-
-    # register (`praxis.agents.skills.web_search`/`web_read`/`web_crawl`)
+    # register (`praxis.skills.web_search`/`web_read`/`web_crawl`)
     # only when this is set, regardless of whether `tavily_api_key` is
     # also set (a `web_read`/`web_crawl`-only deployment needs no Tavily
     # key at all, but still needs this switched on to make either tool

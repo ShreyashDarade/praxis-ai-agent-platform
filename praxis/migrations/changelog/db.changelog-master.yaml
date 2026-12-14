@@ -1,0 +1,26 @@
+# Liquibase master changelog for Praxis (PostgreSQL 16 + pgvector).
+#
+# Order matters and is explicit (not `includeAll`, which sorts by file
+# name and would silently reorder if a name were ever mistyped).
+#
+# Every changeset is written convergently (IF [NOT] EXISTS) so it brings
+# ANY starting state to the target schema: an empty database, one made by
+# `Base.metadata.create_all` (the test suite), or one previously managed
+# by the Alembic revisions 0001-0008 this changelog replaced. Liquibase records each changeset in
+# DATABASECHANGELOG the first time it runs, after which it never re-runs.
+#
+# Add a change as a NEW file under changes/ and a new include below.
+# Never edit a changeset that has shipped: Liquibase checksums them.
+databaseChangeLog:
+  - include: { file: changes/0001-initial-schema.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0002-task-execution-fields.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0003-tenancy-identity-audit.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0004-task-checkpoints.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0005-langgraph-memory-schedules.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0006-conversations.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0007-skill-definition.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0008-task-ledger.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0009-task-queue.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0010-relocate-capability-paths.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0011-pgqueuer-schema.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0012-retire-task-queue.sql, relativeToChangelogFile: true }

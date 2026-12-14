@@ -22,6 +22,7 @@ All five bindings are real here:
   duplicated or replayed approve call resolves to the *same* record
   rather than authorizing a second execution.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -33,7 +34,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from praxis.memory.models import ApprovalRecord
+from praxis.persistence.models import ApprovalRecord
 from praxis.security.principal import Principal
 
 
@@ -89,9 +90,7 @@ def compute_idempotency_key(task_id: str, step_index: int, action_hash: str) -> 
     """Stable across retries of the *same* approval, distinct across
     different actions - so replaying an approve call is a no-op rather
     than a second authorization."""
-    return hashlib.sha256(
-        f"{task_id}:{step_index}:{action_hash}".encode()
-    ).hexdigest()[:64]
+    return hashlib.sha256(f"{task_id}:{step_index}:{action_hash}".encode()).hexdigest()[:64]
 
 
 async def create_pending_approval(
@@ -150,16 +149,20 @@ async def decide_approval(
     `ApprovalExpiredError` when the window has closed.
     """
     record = (
-        await session.execute(
-            select(ApprovalRecord)
-            .where(
-                ApprovalRecord.task_id == task_id,
-                ApprovalRecord.step_index == step_index,
-                ApprovalRecord.tenant_id == principal.tenant_id,
+        (
+            await session.execute(
+                select(ApprovalRecord)
+                .where(
+                    ApprovalRecord.task_id == task_id,
+                    ApprovalRecord.step_index == step_index,
+                    ApprovalRecord.tenant_id == principal.tenant_id,
+                )
+                .order_by(ApprovalRecord.created_at.desc())
             )
-            .order_by(ApprovalRecord.created_at.desc())
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
 
     if record is None:
         raise KeyError(
@@ -203,15 +206,19 @@ async def verify_approval_binding(
     resolved, and a divergence raises rather than executing.
     """
     record = (
-        await session.execute(
-            select(ApprovalRecord)
-            .where(
-                ApprovalRecord.task_id == task_id,
-                ApprovalRecord.step_index == step_index,
+        (
+            await session.execute(
+                select(ApprovalRecord)
+                .where(
+                    ApprovalRecord.task_id == task_id,
+                    ApprovalRecord.step_index == step_index,
+                )
+                .order_by(ApprovalRecord.created_at.desc())
             )
-            .order_by(ApprovalRecord.created_at.desc())
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
 
     if record is None:
         raise KeyError(f"no approval record for task '{task_id}' step {step_index}")

@@ -19,6 +19,7 @@ can see which specialists exist, what each is for, which tools each is
 permitted, and what its default budget is - the same manifest the
 supervisor routes on.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -54,9 +55,7 @@ async def list_agents(
             "max_concurrency": limits.max_concurrency,
             "max_children_per_task": limits.max_children_per_task,
         },
-        "invoked_via": (
-            "POST /intent with a plan step naming the 'delegate_to_specialist' skill"
-        ),
+        "invoked_via": ("POST /intent with a plan step naming the 'delegate_to_specialist' skill"),
     }
 
 
@@ -72,4 +71,3 @@ async def get_agent_manifest(
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return agent.manifest.to_dict()
-

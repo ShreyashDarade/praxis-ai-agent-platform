@@ -13,8 +13,10 @@ subpackage builds up, module by module:
   connection, on every hop.
 - `guarded_fetch.py` - SSRF-safe pinned fetch, manual bounded redirects,
   content-type + byte-cap enforcement, streamed.
-- `robots.py` - per-origin robots.txt, cached.
-- `extract.py` - fetched bytes -> plain text.
+- `robots.py` - per-origin robots.txt (Protego), cached.
+- `extract.py` - fetched bytes -> main-content text (trafilatura) and
+  normalised same-host links (courlan).
+- `crawler.py` - multi-page crawl mechanics (Crawlee).
 - `untrusted.py` - plain text -> explicitly tagged untrusted content,
   applied to every distilled result this connector ever returns.
 - The distillation pass itself (spec §5's "distill before it reaches
@@ -30,26 +32,23 @@ refuse outright - `PriorContextViolationError`, before any network
 activity at all - to fetch a URL that isn't already in the caller-
 supplied `known_urls` set. `known_urls` is never supplied by an LLM's
 own freshly-generated output; it is populated exclusively by
-`praxis.core.orchestrator.Orchestrator` from the task's validated
+`praxis.orchestration.orchestrator.Orchestrator` from the task's validated
 intent text and prior tool results (regex-extracted, see that module),
 and passed into every skill call as a plain kwarg - a synthesized or
 prompt-injected tool cannot manufacture membership in this set merely
 by generating a URL string, because this check runs here, in the
 connector, regardless of what any generated code contains.
 """
+
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any
-from urllib.parse import urljoin, urlsplit
-
-from bs4 import BeautifulSoup
 
 from praxis.connectors.factory import ConnectorFactory, register_connector_factory, required
 from praxis.connectors.web import guarded_fetch, robots, untrusted
+from praxis.connectors.web.crawler import CrawlLimits, crawl_site
 from praxis.connectors.web.errors import (
-    FETCH_ERRORS,
     PriorContextViolationError,
     RobotsDisallowedError,
     SearchProviderNotConfiguredError,
@@ -97,7 +96,7 @@ class WebConnector(Connector):
         on `params["mode"]` ("search"|"read"|"crawl"). The three named
         async methods below (`search`/`read_page`/`crawl`) are what
         every real caller in this codebase actually uses directly (the
-        three skills in `praxis.agents.skills`); this exists only so
+        three skills in `praxis.skills`); this exists only so
         `WebConnector` satisfies the same generic contract every other
         connector in the registry does.
         """
@@ -197,7 +196,9 @@ class WebConnector(Connector):
             )
 
         fetch_result = await guarded_fetch.fetch(url)
-        text = extract_text(fetch_result.content, fetch_result.content_type)
+        text = await asyncio.to_thread(
+            extract_text, fetch_result.content, fetch_result.content_type, url=url
+        )
 
         distilled = await self._distill(text, question=question, source=url)
         return untrusted.wrap_untrusted(distilled, source=url)
@@ -218,15 +219,13 @@ class WebConnector(Connector):
         wall_clock_seconds: float = 25.0,
         max_total_bytes: int = 6_000_000,
     ) -> str:
-        """Same-host BFS crawl from `start_url`, bounded on every axis
-        the spec names (page count, depth, concurrency, wall-clock,
-        total bytes), degrading to whatever was collected so far if the
-        wall-clock runs out - never hanging. One distillation runs over
-        the combined collected text at the end, not one per page.
+        """Bounded same-host crawl from `start_url` (Crawlee-driven, see
+        `praxis.connectors.web.crawler`), distilled once over the combined
+        text. Degrades to whatever was collected if the wall clock runs out.
 
-        Only `start_url` is checked against `known_urls` (spec §6.1
-        explicitly scopes the prior-context rule to the seed URL - links
-        discovered mid-crawl are not required to already be known).
+        Only `start_url` is checked against `known_urls`: spec §6.1 scopes
+        the prior-context rule to the seed; links found mid-crawl need not
+        be known in advance.
         """
         if start_url not in known_urls:
             raise PriorContextViolationError(
@@ -234,99 +233,23 @@ class WebConnector(Connector):
                 "validated prior context (spec §6.1 prior-context-only fetch)",
                 url=start_url,
             )
-
-        start_host = urlsplit(start_url).netloc
-        deadline = time.monotonic() + wall_clock_seconds
-
-        visited: set[str] = set()
-        collected: list[tuple[str, str]] = []
-        total_bytes = 0
-        semaphore = asyncio.Semaphore(max(1, max_concurrency))
-        state_lock = asyncio.Lock()
-
-        async def _fetch_one(url: str, depth: int) -> list[str]:
-            nonlocal total_bytes
-            async with semaphore:
-                if time.monotonic() >= deadline:
-                    return []
-                try:
-                    if not await robots.is_allowed(url, user_agent=self._user_agent):
-                        return []
-                    fetch_result = await guarded_fetch.fetch(url)
-                except FETCH_ERRORS:
-                    return []
-                except Exception:
-                    # A raw network error (timeout, connection reset) on
-                    # one page must not abort the whole crawl - it's
-                    # simply a page that yields nothing, same posture as
-                    # a policy-blocked page.
-                    return []
-
-                async with state_lock:
-                    if total_bytes + len(fetch_result.content) > max_total_bytes:
-                        return []
-                    total_bytes += len(fetch_result.content)
-
-                text = extract_text(fetch_result.content, fetch_result.content_type)
-                async with state_lock:
-                    collected.append((url, text))
-
-                if depth >= max_depth:
-                    return []
-                return _extract_same_host_links(
-                    fetch_result.content, fetch_result.content_type, url, start_host
-                )
-
-        frontier: list[tuple[str, int]] = [(start_url, 0)]
-
-        while frontier and len(visited) < max_pages and time.monotonic() < deadline:
-            batch: list[tuple[str, int]] = []
-            batch_urls: set[str] = set()
-            while frontier and len(visited) + len(batch) < max_pages:
-                candidate_url, depth = frontier.pop(0)
-                if candidate_url in visited or candidate_url in batch_urls:
-                    continue
-                batch.append((candidate_url, depth))
-                batch_urls.add(candidate_url)
-
-            if not batch:
-                break
-
-            visited.update(batch_urls)
-
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                batch_results = await asyncio.wait_for(
-                    asyncio.gather(*(_fetch_one(u, d) for u, d in batch)),
-                    timeout=remaining,
-                )
-            except TimeoutError:
-                # Wall-clock exhausted mid-batch: whatever individual
-                # pages had already completed and appended to
-                # `collected` before the timeout fired are kept (spec:
-                # "degrades to partial results ... rather than hanging")
-                # - only the links this now-abandoned batch would have
-                # discovered are lost, never the whole crawl.
-                break
-
-            next_depth = {u: d + 1 for u, d in batch}
-            for (batch_url, _), links in zip(batch, batch_results, strict=True):
-                for link in links:
-                    if link not in visited and len(visited) < max_pages:
-                        frontier.append((link, next_depth[batch_url]))
+        limits = CrawlLimits(
+            max_pages=max_pages,
+            max_depth=max_depth,
+            max_concurrency=max_concurrency,
+            wall_clock_seconds=wall_clock_seconds,
+            max_total_bytes=max_total_bytes,
+        )
+        crawled = await crawl_site(start_url, limits, user_agent=self._user_agent)
 
         combined_text = "\n\n---\n\n".join(
-            f"[Source: {page_url}]\n{page_text}" for page_url, page_text in collected
+            f"[Source: {page_url}]\n{page_text}" for page_url, page_text in crawled.pages
         )
-
         if not combined_text.strip():
             distilled = "(no content was successfully retrieved during the crawl)"
         else:
-            source_label = f"crawl starting at {start_url} ({len(collected)} page(s) fetched)"
+            source_label = f"crawl starting at {start_url} ({len(crawled.pages)} page(s) fetched)"
             distilled = await self._distill(combined_text, question=question, source=source_label)
-
         return untrusted.wrap_untrusted(distilled, source=f"crawl:{start_url}")
 
     # ------------------------------------------------------------------ #
@@ -344,38 +267,6 @@ class WebConnector(Connector):
             source=source,
         )
         return await self._catalogue.complete("routing", prompt)
-
-
-def _extract_same_host_links(
-    content: bytes, content_type: str, base_url: str, start_host: str
-) -> list[str]:
-    base_type = content_type.split(";")[0].strip().lower()
-    if base_type not in ("text/html", "application/xhtml+xml"):
-        return []
-    try:
-        soup = BeautifulSoup(content, "html.parser")
-    except Exception:  # noqa: BLE001 - a malformed page yields no links, never a crawl crash
-        return []
-
-    links: list[str] = []
-    seen: set[str] = set()
-    for tag in soup.find_all("a", href=True):
-        raw_href = tag["href"]
-        if not isinstance(raw_href, str):
-            continue
-        href = raw_href.strip()
-        if not href or href.startswith(("#", "javascript:", "mailto:")):
-            continue
-        absolute = urljoin(base_url, href)
-        parsed = urlsplit(absolute)
-        if parsed.scheme not in ("http", "https") or parsed.netloc != start_host:
-            continue
-        normalized = absolute.split("#")[0]
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        links.append(normalized)
-    return links
 
 
 register_connector_factory(

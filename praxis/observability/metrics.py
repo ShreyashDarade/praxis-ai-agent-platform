@@ -19,11 +19,12 @@ is fine for operations but useless for a *test* that needs to assert
 is what makes the behaviour verifiable without standing up a metrics
 backend. Both are updated from one call site so they cannot drift.
 
-Cost is recorded here rather than in `praxis.agents.budget` on
+Cost is recorded here rather than in `praxis.llm.budget` on
 purpose: the budget module *enforces* limits for one task tree, while
 this module *observes* spend across the whole process. Conflating
 them would mean an unbudgeted call went unmeasured.
 """
+
 from __future__ import annotations
 
 import threading
@@ -110,9 +111,7 @@ class MetricsRegistry:
         self._histograms: dict[str, _Histogram] = {}
         self._otel_counters: dict[str, Any] = {}
         self._otel_histograms: dict[str, Any] = {}
-        self._meter = (
-            otel_metrics.get_meter(service_name) if _OTEL_AVAILABLE else None
-        )
+        self._meter = otel_metrics.get_meter(service_name) if _OTEL_AVAILABLE else None
 
     @staticmethod
     def _key(name: str, labels: dict[str, str] | None) -> str:
@@ -135,9 +134,7 @@ class MetricsRegistry:
                 self._otel_counters[name] = instrument
             instrument.add(value, labels or {})
 
-    def observe(
-        self, name: str, value: float, labels: dict[str, str] | None = None
-    ) -> None:
+    def observe(self, name: str, value: float, labels: dict[str, str] | None = None) -> None:
         key = self._key(name, labels)
         with self._lock:
             histogram = self._histograms.get(key)
@@ -181,8 +178,7 @@ class MetricsRegistry:
             return {
                 "counters": dict(self._counters),
                 "histograms": {
-                    key: histogram.to_dict()
-                    for key, histogram in self._histograms.items()
+                    key: histogram.to_dict() for key, histogram in self._histograms.items()
                 },
             }
 
@@ -211,6 +207,10 @@ TASK_LATENCY = "praxis.task.latency_seconds"
 CONNECTOR_CALLS = "praxis.connector.calls"
 CONNECTOR_FAILURES = "praxis.connector.failures"
 DLQ_DEPTH = "praxis.dlq.depth"
+QUEUE_CLAIMED = "praxis.queue.claimed"
+QUEUE_COMPLETED = "praxis.queue.completed"
+QUEUE_RETRIED = "praxis.queue.retried"
+QUEUE_FAILED = "praxis.queue.failed"
 
 # One shared registry. A module-level instance rather than a
 # dependency-injected one because metrics are genuinely
@@ -247,4 +247,3 @@ def cache_hit_rate(scope: str) -> float | None:
     if total == 0:
         return None
     return hits / total
-

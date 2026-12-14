@@ -38,6 +38,7 @@ JSON needs no SDK.
   trust posture as a configured database DSN - do not point it at a
   user-supplied or LLM-generated host.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -74,9 +75,7 @@ _WRITE_METHODS = {"post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DEL
 # `$ref`. Whitelisting the eight method names the spec defines is the
 # only correct way to separate them; excluding the known non-methods
 # instead would silently report a future sibling key as an HTTP verb.
-_OPENAPI_METHODS = frozenset(
-    {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
-)
+_OPENAPI_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 
 
 class RESTConnector(Connector):
@@ -357,4 +356,3 @@ register_connector_factory(
         ),
     )
 )
-

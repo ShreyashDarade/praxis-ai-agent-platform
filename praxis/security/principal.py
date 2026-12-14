@@ -9,11 +9,12 @@ anything an LLM produced or from a client-supplied header other than
 the API key itself (Prompt §3: "bind each call to authenticated
 tenant/user context rather than LLM-supplied identity").
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from praxis.memory.models import DEFAULT_TENANT_ID
+from praxis.persistence.models import DEFAULT_TENANT_ID
 
 
 @dataclass(frozen=True)
@@ -88,4 +89,3 @@ def system_principal_for_tenant(tenant_id: str) -> Principal:
         roles=("system",),
         is_system=True,
     )
-

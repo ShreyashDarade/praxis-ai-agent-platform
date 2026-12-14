@@ -8,13 +8,56 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.30",
-    "alembic>=1.13",
     "pgvector>=0.3.6",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "structlog>=24.4",
     "typer>=0.13",
     "slack-sdk>=3.33",
+    # slack_sdk's AsyncWebClient (used by the Slack connector and the post_slack_message
+    # skill, which skill discovery imports at startup) needs aiohttp; it was only in `dev`,
+    # so a clean install could not start the API. Same upper bound as the dev pin.
+    "aiohttp>=3.9,<3.11",
+    # praxis.connectors.resilience (imported by the orchestrator) rate-limits with
+    # aiolimiter, which was never declared at all.
+    "aiolimiter>=1.1,<2.0",
+    # Framework-first replacements for hand-rolled infrastructure; each pin is
+    # the version resolved and exercised by real runs in the verification venv.
+    # Web tools (praxis.connectors.web): trafilatura extracts a page's main
+    # content, courlan normalises/filters links, Protego parses robots.txt
+    # (wildcards, which urllib.robotparser ignores), Crawlee drives multi-page
+    # crawls, tavily-python is the vendor SDK for search.
+    "trafilatura>=2.0,<3.0",
+    "courlan>=1.3,<2.0",
+    "protego>=0.4,<1.0",
+    "crawlee>=1.0,<2.0",
+    "tavily-python>=0.7,<1.0",
+    # Bounded retry of connector calls (praxis.connectors.retry).
+    "tenacity>=9.0,<10.0",
+    # Task queue (praxis.orchestration.task_queue/worker). Pinned to the minor
+    # release whose install DDL is committed as Liquibase changeset 0011; a
+    # newer minor needs a changeset with its `pgq upgrade --plan` output.
+    "pgqueuer>=2.3,<2.4",
+    # Cross-platform file-name validation for the sandbox scratchpad.
+    "pathvalidate>=3.2,<4.0",
+    # `praxis code` runtime (praxis/runtime), framework-first: Rich renders the
+    # terminal, prompt_toolkit drives the REPL (history, completion), bashlex
+    # parses shell commands for permission rules, wcmatch + pathspec give
+    # glob/grep real globstar/brace semantics and .gitignore support, nbformat +
+    # jupyter_client + ipykernel run notebooks on a real Jupyter kernel, tiktoken
+    # counts tokens for compaction, psutil kills process trees, python-frontmatter
+    # parses SKILL.md headers.
+    "rich>=13.7,<16.0",
+    "prompt-toolkit>=3.0.43,<4.0",
+    "bashlex>=0.18,<1.0",
+    "wcmatch>=10.0,<14.0",
+    "pathspec>=0.12,<2.0",
+    "nbformat>=5.10,<6.0",
+    "jupyter-client>=8.6,<9.0",
+    "ipykernel>=6.29,<8.0",
+    "tiktoken>=0.7,<1.0",
+    "psutil>=5.9,<8.0",
+    "python-frontmatter>=1.1,<2.0",
     "python-multipart>=0.0.9",
     # mcp 2.x renamed FastMCP -> MCPServer and changed other APIs;
     # MCPConnector and its test fixtures are written against the 1.x
@@ -68,7 +111,7 @@ dependencies = [
     "docker>=7.2,<8.0",
     # Phase 7 (Observability, Caching, Exception taxonomy, Scheduled
     # agents; spec §7, §10, §11, §12, §18). `apscheduler` backs
-    # `praxis/agents/scheduler.py`'s `Scheduler` (the health-scan and
+    # `praxis/scheduling/scheduler.py`'s `Scheduler` (the health-scan and
     # approval-timeout-sweep jobs registered in `praxis/api/main.py`).
     # `opentelemetry-sdk`/`-api` back `praxis/observability/tracing.py`'s
     # `TracerProvider` + `ConsoleSpanExporter` (spec §10's "local
@@ -96,7 +139,7 @@ dependencies = [
     # and verified in this venv, same discipline as every pin above.
     "sqlglot>=27.29,<28.0",
     # Phase 20 (agentic loop). `langgraph` backs
-    # `praxis/agents/loop.py`. The first version of that module was
+    # `praxis/agents/investigator.py`. The first version of that module was
     # hand-rolled; this replaced it, because LangGraph is
     # purpose-built for cyclic agent graphs and provides - properly -
     # several things that are genuinely hard to get right: bounded
@@ -200,6 +243,13 @@ dependencies = [
 # supported platform) are unaffected.
 
 [project.optional-dependencies]
+# Trace export to an OpenTelemetry collector (set PRAXIS_OTLP_ENDPOINT).
+# Without it spans go to the console, which is the local-dev default.
+otlp = ["opentelemetry-exporter-otlp-proto-http>=1.27,<2.0"]
+
+# Browser automation tool for `praxis code` (also run: playwright install chromium).
+browser = ["playwright>=1.45,<2.0"]
+
 # --- Optional managed services -----------------------------------------
 #
 # The brief: "Separate application requirements from optional managed
@@ -220,7 +270,7 @@ dependencies = [
 # is what this was written and verified against.
 redis = ["redis>=6.4,<7.0"]
 
-# Object storage: `praxis/memory/s3_blob_store.py`'s `S3BlobStore` and
+# Object storage: `praxis/persistence/s3_blob_store.py`'s `S3BlobStore` and
 # `praxis/connectors/s3/s3_connector.py`.
 #
 # KNOWN CONFLICT, verified rather than assumed, and the reason this is
@@ -354,7 +404,7 @@ timeout = 90
 # this codebase's code, never imported, and deleted on approval
 # (it moves into the skills package). Linting it would report
 # findings about a model's output that nobody can act on.
-extend-exclude = ["praxis/agents/_quarantine"]
+extend-exclude = ["praxis/_quarantine"]
 line-length = 100
 target-version = "py311"
 
@@ -376,6 +426,8 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
+"e2e/**" = ["E501", "E402", "SIM", "B", "E731", "E741", "F841", "I001"]
+"devtools/**" = ["E501", "E402"]  # developer scripts (report generators)
 # Import-for-side-effect and re-export are both load-bearing patterns
 # here (connectors, parsers, skills and specialists all self-register at
 # import time), and a package's `__init__.py` is where they land. F401

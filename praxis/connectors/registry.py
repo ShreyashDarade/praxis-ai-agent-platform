@@ -7,6 +7,7 @@ praxis.api.main, praxis.cli) import the registry, not the reverse, so
 the connector layer stays usable from any entrypoint (API, CLI, a
 future scheduler) without pulling in FastAPI.
 """
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -24,9 +25,7 @@ class ConnectorRegistry:
 
     def register(self, connector: Connector) -> None:
         if connector.name in self._connectors:
-            raise ValueError(
-                f"a connector named '{connector.name}' is already registered"
-            )
+            raise ValueError(f"a connector named '{connector.name}' is already registered")
         self._connectors[connector.name] = connector
 
     def get(self, name: str) -> Connector:
@@ -60,4 +59,3 @@ def _health_check_for(connector: Connector) -> HealthCheck:
     # fallback should still be legible rather than a generic "check").
     check.__name__ = f"{connector.name}_health_check"
     return check
-

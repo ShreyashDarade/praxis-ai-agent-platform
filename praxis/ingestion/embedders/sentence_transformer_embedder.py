@@ -17,6 +17,7 @@ individual texts) - real, load-bearing testability, matching
 `praxis.llm.catalogue.LLMCatalogue.real_api_calls`' same posture: a test
 asserts on this counter, never on wall-clock timing.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -96,7 +97,7 @@ def get_default_embedder() -> SentenceTransformerEmbedder:
     """A process-wide, lazily-constructed `SentenceTransformerEmbedder` singleton.
 
     Every caller that just wants "the" default embedder - `praxis.api.main`'s
-    `/attachments` handler and `praxis.agents.skills.retrieve_documents`'s
+    `/attachments` handler and `praxis.skills.retrieve_documents`'s
     skill alike (Phase 5) - should call this rather than each
     constructing its own `SentenceTransformerEmbedder()`: loading the
     model is expensive, and two independent module-level instances would
@@ -108,4 +109,3 @@ def get_default_embedder() -> SentenceTransformerEmbedder:
     if _default_instance is None:
         _default_instance = SentenceTransformerEmbedder()
     return _default_instance
-

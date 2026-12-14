@@ -22,7 +22,7 @@ upstream-maintained. It installed cleanly here (aiohttp was already
 present for `SlackConnector`'s own transport), so the "if aioboto3 is
 heavy, hand-roll it" fallback did not have to be taken.
 
-**Scope, and why this is not `S3BlobStore`.** `praxis.memory.s3_blob_store`
+**Scope, and why this is not `S3BlobStore`.** `praxis.persistence.s3_blob_store`
 is also built on aioboto3 and also talks to S3, and the two are
 deliberately separate. A `praxis.core.interfaces.BlobStore` is *Praxis's
 own* artifact storage: Praxis chooses the bucket, writes the keys, and
@@ -33,6 +33,7 @@ is there. Sharing an implementation would mean one of them carrying the
 other's concerns - a blob store that has to introspect, or a connector
 that cannot be pointed at an arbitrary bucket.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -155,9 +156,7 @@ class S3Connector(Connector):
         aiohttp session is opened on enter and closed on exit, and a
         client extracted from it would fail on first use.
         """
-        return self._session.client(
-            "s3", endpoint_url=self._endpoint_url, config=self._config
-        )
+        return self._session.client("s3", endpoint_url=self._endpoint_url, config=self._config)
 
     async def describe(self) -> ConnectorDescription:
         """Lists buckets, plus a bounded sample of keys in the default bucket.
@@ -500,4 +499,3 @@ register_connector_factory(
         ),
     )
 )
-

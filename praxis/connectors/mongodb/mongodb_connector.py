@@ -32,7 +32,7 @@ sub-document will, 99 times out of 100, be described as not having one.
 The returned schema labels this (`"inferred_from": "one sampled
 document"`) rather than presenting it as authoritative, because the
 consumer of `describe()` in this codebase is
-`praxis.agents.capability_factory.CapabilityFactory`, which puts it
+`praxis.capabilities.synthesis.CapabilityFactory`, which puts it
 into a prompt that generates code - and a model told "these are the
 fields" will generate code that assumes it.
 
@@ -42,6 +42,7 @@ have a real schema server-side; reading it is a separate
 deployment that relies on validators will find `describe()` less
 informative than its data actually warrants.
 """
+
 from __future__ import annotations
 
 import json
@@ -452,8 +453,7 @@ def _parse_read_request(query: str, connector_name: str) -> dict[str, Any]:
             f"connector '{connector_name}' read got unknown request keys",
             connector_name=connector_name,
             detail=(
-                f"unrecognised: {sorted(unknown)}; expected "
-                "collection/filter/limit/projection/sort"
+                f"unrecognised: {sorted(unknown)}; expected collection/filter/limit/projection/sort"
             ),
         )
 
@@ -591,4 +591,3 @@ register_connector_factory(
         ),
     )
 )
-

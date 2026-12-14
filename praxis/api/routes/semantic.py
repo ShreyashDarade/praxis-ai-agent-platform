@@ -20,6 +20,7 @@ The same layer can be handed to the `metric_validator` specialist
 through `delegate_to_specialist`, which is how a *plan* gets a metric
 checked mid-task; this endpoint is for checking one directly.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -76,12 +77,8 @@ async def describe_layer(
     """
     layer = _build(body.layer, principal.tenant_id)
     described = layer_to_dict(layer)
-    described["non_additive_metrics"] = [
-        m.name for m in layer.metrics() if not m.is_additive
-    ]
-    described["fan_out_joins"] = [
-        f"{j.left}->{j.right}" for j in layer.joins() if j.fans_out
-    ]
+    described["non_additive_metrics"] = [m.name for m in layer.metrics() if not m.is_additive]
+    described["fan_out_joins"] = [f"{j.left}->{j.right}" for j in layer.joins() if j.fans_out]
     return described
 
 
@@ -122,8 +119,6 @@ async def validate(
         "checked": {
             "metrics": body.metrics,
             "dimensions": body.dimensions,
-            "joins_declared_in_layer": [
-                f"{j.left}->{j.right}" for j in layer.joins()
-            ],
+            "joins_declared_in_layer": [f"{j.left}->{j.right}" for j in layer.joins()],
         },
     }

@@ -54,8 +54,10 @@ Credentials are read from the environment by each SDK, as before - the
 Anthropic client already worked this way, and keeping it uniform means
 a key never has to travel through Praxis's own config objects or logs.
 """
+
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -69,9 +71,7 @@ _ANTHROPIC_CEILING_PROBE = 1_000_000
 
 # "max_tokens: 1000000 > 128000, which is the maximum allowed number of
 # output tokens for claude-sonnet-5"
-_CEILING_RE = re.compile(
-    r">\s*(\d+),\s*which is the maximum allowed number of output tokens"
-)
+_CEILING_RE = re.compile(r">\s*(\d+),\s*which is the maximum allowed number of output tokens")
 
 # Discovered ceilings, per model, for this process.
 _anthropic_ceilings: dict[str, int] = {}
@@ -79,7 +79,10 @@ _anthropic_ceilings: dict[str, int] = {}
 _OPENAI_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
 # Reasoning-family ids, which take `max_completion_tokens` and refuse a
 # non-default temperature.
-_OPENAI_REASONING_PREFIXES = ("gpt-5", "o1", "o3", "o4")
+# Models that reject `max_tokens` (need `max_completion_tokens`) and any non-default
+# temperature/top_p. Extend without a code change via PRAXIS_LLM_REASONING_PREFIXES
+# (comma-separated), e.g. when a new model family ships.
+_OPENAI_REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 
 
 class UnknownProviderError(ValueError):
@@ -115,7 +118,12 @@ def provider_for(model: str) -> str:
 
 
 def is_reasoning_model(model: str) -> bool:
-    return model.strip().lower().startswith(_OPENAI_REASONING_PREFIXES)
+    extra = tuple(
+        p.strip().lower()
+        for p in os.environ.get("PRAXIS_LLM_REASONING_PREFIXES", "").split(",")
+        if p.strip()
+    )
+    return model.strip().lower().startswith(_OPENAI_REASONING_PREFIXES + extra)
 
 
 @dataclass(frozen=True)
@@ -176,9 +184,7 @@ async def _complete_anthropic(
     return result
 
 
-async def _anthropic_call(
-    model: str, prompt: str, max_tokens: int, **kwargs: Any
-) -> Completion:
+async def _anthropic_call(model: str, prompt: str, max_tokens: int, **kwargs: Any) -> Completion:
     """One streamed Anthropic call. See the module docstring on why
     every call is streamed rather than only the large ones."""
     import anthropic

@@ -17,6 +17,7 @@ there are only ever two chunking strategies (prose vs. tabular-summary),
 so a registry for that would be ceremony without a real extension point
 behind it.
 """
+
 from __future__ import annotations
 
 import logging
@@ -26,8 +27,8 @@ from praxis.core.interfaces import BlobStore, Chunker, Embedder, Parser, VectorS
 from praxis.ingestion.chunkers.recursive_chunker import RecursiveChunker
 from praxis.ingestion.chunkers.table_aware_chunker import TableAwareChunker
 from praxis.ingestion.enrichment.document_enrichment import DocumentEnrichment, EnrichmentResult
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import DEFAULT_TENANT_ID, Attachment
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import DEFAULT_TENANT_ID, Attachment
 from praxis.safety.untrusted import detect_injection_markers
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,10 @@ async def _set_status(db: PostgresStore, attachment_id: str, status: str) -> Non
         await session.commit()
 
 
+class DocumentParseError(ValueError):
+    """The uploaded bytes could not be parsed as the declared type."""
+
+
 async def ingest(
     data: bytes,
     mime_type: str,
@@ -148,7 +153,16 @@ async def ingest(
         await blob_store.put(attachment_id, data)
 
         parser = parser_registry.get_parser_for(mime_type)
-        text = await parser.parse(data, mime_type)
+        try:
+            text = await parser.parse(data, mime_type)
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - library-specific parse errors (pdfium, zip, ...)
+            # A corrupt or mislabelled upload: report it as a client error (the route maps
+            # ValueError to 400) instead of a 500 that suggests the server is broken.
+            raise DocumentParseError(
+                f"could not parse the uploaded file as {mime_type}: {exc}"
+            ) from exc
 
         # Phase 13 (Prompt §4: "Treat extracted content as untrusted
         # data, never executable instructions"). Uploaded documents
@@ -227,9 +241,7 @@ async def retrieve(
 
     `tenant_id` is pushed down into the store's own query rather than
     post-filtering here, so another tenant's chunks never consume the
-    `top_k` budget (see `praxis.memory.vector_store.PgVectorStore`).
+    `top_k` budget (see `praxis.persistence.vector_store.PgVectorStore`).
     """
     (query_embedding,) = await embedder.embed([query_text])
-    return await vector_store.similarity_search(
-        query_embedding, top_k=top_k, tenant_id=tenant_id
-    )
+    return await vector_store.similarity_search(query_embedding, top_k=top_k, tenant_id=tenant_id)

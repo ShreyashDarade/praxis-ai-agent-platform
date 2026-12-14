@@ -26,6 +26,7 @@ The critic never *repairs* a result. It reports. Silently fixing a
 specialist's output would destroy the signal that the specialist is
 unreliable, which is the most valuable thing this produces.
 """
+
 from __future__ import annotations
 
 import json
@@ -113,9 +114,7 @@ def _check_output_keys(
 
 
 def _check_non_empty_result(result: SpecialistResult, _c: AcceptanceCriterion) -> tuple[bool, str]:
-    populated = any(
-        value not in (None, "", [], {}) for value in result.results.values()
-    )
+    populated = any(value not in (None, "", [], {}) for value in result.results.values())
     return populated, "" if populated else "every result value was empty"
 
 
@@ -165,9 +164,7 @@ class Critic:
         self._prompt_manager = prompt_manager
         self._model_purpose = model_purpose
 
-    async def review(
-        self, contract: TaskContract, result: SpecialistResult
-    ) -> ReviewReport:
+    async def review(self, contract: TaskContract, result: SpecialistResult) -> ReviewReport:
         """Evaluates every acceptance criterion; returns the report.
 
         A contract with no criteria is accepted with an empty verdict

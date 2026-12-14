@@ -17,11 +17,11 @@ exact query, row count, connector, and any validation warnings - so a
 number on the finished dashboard can always be traced back to how it
 was computed and what was doubted about it.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from praxis.agents.budget import Budget
 from praxis.agents.contract import SpecialistResult
 from praxis.agents.subagent import AgentContext, AgentManifest, SubAgent, register_agent
 from praxis.analytics.dashboard import (
@@ -32,6 +32,7 @@ from praxis.analytics.dashboard import (
     validate_dashboard_spec,
 )
 from praxis.analytics.visualize import PlotlyVisualizer
+from praxis.llm.budget import Budget
 
 
 class DashboardBuilderAgent(SubAgent):
@@ -81,9 +82,7 @@ class DashboardBuilderAgent(SubAgent):
                     # surfaced rather than silently defaulted to
                     # something meaningless.
                     alt_text=str(raw.get("alt_text") or ""),
-                    refresh=(
-                        RefreshMode.SCHEDULED if refresh_seconds else RefreshMode.ON_LOAD
-                    ),
+                    refresh=(RefreshMode.SCHEDULED if refresh_seconds else RefreshMode.ON_LOAD),
                     refresh_interval_seconds=refresh_seconds,
                     provenance=QueryProvenance(
                         connector=str(raw.get("connector") or ""),
@@ -138,4 +137,3 @@ class DashboardBuilderAgent(SubAgent):
 
 
 register_agent(DashboardBuilderAgent())
-

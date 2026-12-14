@@ -44,5 +44,65 @@ services:
     depends_on:
       - pushgateway
 
+  # Applies the schema with Liquibase, in a container so nothing needs a
+  # local JVM: `docker compose run --rm migrate`. Opt-in like `api`; the
+  # changelog is mounted read-only from the source tree.
+  migrate:
+    profiles: ["app", "migrate"]
+    image: liquibase/liquibase:5.0.5
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./praxis/migrations/changelog:/liquibase/changelog:ro
+    command:
+      - --search-path=/liquibase/changelog
+      - --changelog-file=db.changelog-master.yaml
+      - --url=jdbc:postgresql://db:5432/praxis
+      - --username=praxis
+      - --password=praxis
+      - update
+
+  # Runs queued tasks. Scale with `--scale worker=N`. Only meaningful when
+  # the API runs with PRAXIS_EXECUTION_MODE=queued (set below on `api`).
+  worker:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "praxis.cli", "worker"]
+    environment:
+      PRAXIS_DATABASE_URL: postgresql+asyncpg://praxis:praxis@db:5432/praxis
+      PRAXIS_EXECUTION_MODE: queued
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # The application itself. Opt-in (`docker compose --profile app up`) so
+  # the default `docker compose up -d` still starts only infrastructure,
+  # which is what the README's local-development flow expects. Run
+  # migrations first: `docker compose run --rm api python -m praxis.cli init`.
+  api:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    environment:
+      PRAXIS_DATABASE_URL: postgresql+asyncpg://praxis:praxis@db:5432/praxis
+      PRAXIS_PROMETHEUS_URL: http://prometheus:9090
+      PRAXIS_EXECUTION_MODE: queued
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "8077:8077"
+    depends_on:
+      db:
+        condition: service_healthy
+    # The sandbox executor launches throwaway containers via the Docker
+    # API. Mounting the host socket is root-equivalent on the host, so it
+    # is left off by default; enable it only on a machine you trust.
+    # volumes:
+    #   - /var/run/docker.sock:/var/run/docker.sock
+
 volumes:
   praxis_db_data:

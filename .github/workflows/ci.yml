@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      # The unit tests under tests/unit need no database, Docker or
+      # model download, so they run against a light dependency subset
+      # instead of installing torch (several GB) on every push. The
+      # heavier suites live outside the repository (see .gitignore).
+      - name: Install
+        run: |
+          pip install "ruff>=0.14,<0.15" pytest pytest-asyncio pytest-timeout httpx \
+            "sqlalchemy[asyncio]>=2.0.35" asyncpg "pydantic>=2.9" "pydantic-settings>=2.6" \
+            structlog "fastapi>=0.115" opentelemetry-sdk opentelemetry-api
+      - name: Lint
+        run: ruff check praxis tests
+      - name: Every module compiles
+        run: python -m compileall -q praxis
+      - name: Unit tests
+        run: pytest tests/unit -q
+
+  migrations:
+    # Applies the real Liquibase changelog to a real pgvector Postgres,
+    # twice: the second run must be a no-op (changesets are convergent).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: praxis
+          POSTGRES_PASSWORD: praxis
+          POSTGRES_DB: praxis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U praxis" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Liquibase update (x2)
+        run: |
+          for i in 1 2; do
+            docker run --rm --network host \
+              -v "$PWD/praxis/migrations/changelog:/liquibase/changelog:ro" \
+              liquibase/liquibase:5.0.5 \
+              --search-path=/liquibase/changelog \
+              --changelog-file=db.changelog-master.yaml \
+              --url=jdbc:postgresql://127.0.0.1:5432/praxis \
+              --username=praxis --password=praxis update
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Queue integration tests (real PostgreSQL)
+        env:
+          PRAXIS_TEST_DATABASE_URL: postgresql+asyncpg://praxis:praxis@127.0.0.1:5432/praxis
+        run: |
+          pip install pytest pytest-asyncio pytest-timeout "sqlalchemy[asyncio]>=2.0.35" \
+            asyncpg pgvector "pydantic>=2.9" "pydantic-settings>=2.6" structlog \
+            opentelemetry-sdk opentelemetry-api
+          pytest tests/integration -q
+      - name: Schema is complete
+        run: |
+          n=$(docker run --rm --network host -e PGPASSWORD=praxis pgvector/pgvector:pg16 \
+            psql -h 127.0.0.1 -U praxis -d praxis -Atc \
+            "select count(*) from information_schema.tables where table_schema='public' and table_name not like 'databasechangelog%'")
+          echo "tables: $n"
+          test "$n" -ge 21
+
+  image:
+    runs-on: ubuntu-latest
+    needs: [quality, migrations]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

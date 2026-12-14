@@ -10,8 +10,8 @@ JSON object on stdout - called once, at `praxis.api.main` import time.
 `structlog.contextvars`): every log call made *anywhere* during that
 `with` block - in any module that does its own
 `structlog.get_logger(__name__)` (the same pattern every real call site
-in this codebase uses - `praxis.core.orchestrator`,
-`praxis.agents.capability_factory`, `praxis.connectors.retry`,
+in this codebase uses - `praxis.orchestration.orchestrator`,
+`praxis.capabilities.synthesis`, `praxis.connectors.retry`,
 `praxis.api.main`) - automatically carries `correlation_id`, with no
 need to thread it through every function's parameters. This module
 deliberately doesn't also re-export a `get_logger()` wrapper around
@@ -19,6 +19,7 @@ deliberately doesn't also re-export a `get_logger()` wrapper around
 directly, so a wrapper here would be unused indirection, not a
 convenience.
 """
+
 from __future__ import annotations
 
 import logging
@@ -58,7 +59,7 @@ def configure_logging(*, level: int = logging.INFO) -> None:
     """Configures structlog to emit one JSON line per log call.
 
     Idempotent - a second call is a no-op - mirrors
-    `praxis.agents.skill_registry.discover_skills()`'s own idempotence
+    `praxis.skills.discover_skills()`'s own idempotence
     posture, so it's safe to call at `praxis.api.main` import time and
     again from a test with no double-configuration surprises.
 
@@ -110,4 +111,3 @@ def bind_correlation_id(correlation_id: str) -> Iterator[None]:
         yield
     finally:
         structlog.contextvars.unbind_contextvars("correlation_id")
-

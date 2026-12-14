@@ -1,7 +1,7 @@
 # praxis/connectors/postgres/postgres_connector.py
 """Connector for an arbitrary, user-specified Postgres database (spec §6, §16.2).
 
-This is distinct from praxis.memory.db.PostgresStore, which is Praxis's
+This is distinct from praxis.persistence.db.PostgresStore, which is Praxis's
 own metadata store reached via SQLAlchemy. PostgresConnector talks
 directly to asyncpg and is meant to be pointed at *any* external
 Postgres database a task needs data from - e.g. the "customer-db" in
@@ -14,6 +14,7 @@ need (see praxis/connectors/bootstrap.py's docstring).
 Factory relies on to introspect an unfamiliar database before
 synthesizing a tool against it (spec §3, §6).
 """
+
 from __future__ import annotations
 
 import re
@@ -91,4 +92,3 @@ class PostgresConnector(Connector):
             return HealthStatus(name=self.name, healthy=True)
         except Exception as exc:  # noqa: BLE001 - a health check must never raise
             return HealthStatus(name=self.name, healthy=False, detail=describe_exception(exc))
-

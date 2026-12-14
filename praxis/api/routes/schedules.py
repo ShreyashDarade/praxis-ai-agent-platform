@@ -1,7 +1,7 @@
 # praxis/api/routes/schedules.py
 """Schedule CRUD (brief §9's "users can schedule recurring tasks").
 
-`praxis.agents.schedules` already models what a schedule *is* - cron and
+`praxis.scheduling.schedules` already models what a schedule *is* - cron and
 interval triggers, timezones and DST, overlap and missed-run policies,
 run deduplication. This module is the surface that lets a user actually
 create one, which is what makes the capability real rather than merely
@@ -23,6 +23,7 @@ Tenant-scoped throughout, with the same 404-not-403 rule the task and
 dashboard routes use: reporting 403 for another tenant's schedule would
 confirm it exists.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -32,7 +33,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from praxis.agents.schedules import (
+from praxis.api.dependencies import authorize_resource_or_404, get_settings, require
+from praxis.config import Settings
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import ScheduleRecord, ScheduleRun
+from praxis.scheduling.schedules import (
     MissedRunPolicy,
     OverlapPolicy,
     Schedule,
@@ -40,10 +45,6 @@ from praxis.agents.schedules import (
     ScheduleState,
     next_fire_time,
 )
-from praxis.api.dependencies import authorize_resource_or_404, get_settings, require
-from praxis.config import Settings
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import ScheduleRecord, ScheduleRun
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -326,4 +327,3 @@ async def delete_schedule(
             return {"id": schedule_id, "deleted": True}
     finally:
         await store.dispose()
-

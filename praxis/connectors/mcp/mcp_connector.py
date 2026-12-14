@@ -32,6 +32,7 @@ keeps `Connector`/`HealthCheckable` free of any new lifecycle methods
 (`connect`/`close`), which would force every other, simpler connector
 to grow a lifecycle it doesn't need.
 """
+
 from __future__ import annotations
 
 import json
@@ -67,13 +68,10 @@ class MCPConnector(Connector):
     ) -> None:
         if command and url:
             raise ValueError(
-                "MCPConnector accepts either 'command' (stdio) or 'url' (HTTP/SSE), "
-                "not both"
+                "MCPConnector accepts either 'command' (stdio) or 'url' (HTTP/SSE), not both"
             )
         if not command and not url:
-            raise ValueError(
-                "MCPConnector requires either 'command' (stdio) or 'url' (HTTP/SSE)"
-            )
+            raise ValueError("MCPConnector requires either 'command' (stdio) or 'url' (HTTP/SSE)")
         self.name = name
         self.read_only = read_only
         self._command = command
@@ -135,8 +133,7 @@ class MCPConnector(Connector):
             async with self._session() as session:
                 listed = await session.list_tools()
             self._read_only_hints = {
-                t.name: bool(getattr(t.annotations, "readOnlyHint", False))
-                for t in listed.tools
+                t.name: bool(getattr(t.annotations, "readOnlyHint", False)) for t in listed.tools
             }
         return self._read_only_hints.get(tool, False)
 
@@ -217,4 +214,3 @@ def _unwrap_block(block: ContentBlock) -> Any:
         except (json.JSONDecodeError, ValueError):
             return block.text
     return block.model_dump()
-

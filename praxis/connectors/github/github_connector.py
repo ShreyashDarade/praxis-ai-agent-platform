@@ -5,6 +5,7 @@ Talks to https://api.github.com directly via httpx - GitHub's REST API
 is simple enough (bearer token + JSON) that a dedicated SDK adds
 nothing httpx doesn't already give the rest of this project.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -40,9 +41,7 @@ class GitHubConnector(Connector):
             response = await client.get("/user")
             response.raise_for_status()
             data = response.json()
-        return ConnectorDescription(
-            kind="github", schema={"authenticated_as": data.get("login")}
-        )
+        return ConnectorDescription(kind="github", schema={"authenticated_as": data.get("login")})
 
     async def read(self, query: str, **params: Any) -> Any:
         """``query`` is a repo path like ``"owner/repo"``; returns its GitHub repo info."""

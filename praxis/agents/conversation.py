@@ -35,6 +35,7 @@ the conversation must not simply stop having a reply - so every
 terminal outcome writes an assistant message, including the ones nobody
 wants.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -46,12 +47,12 @@ import structlog
 from sqlalchemy import select
 
 from praxis.agents.answer import AssistantAnswer, compose_answer
+from praxis.capabilities.execution_mode import ExecutionMode
 from praxis.core.execution_graph import PlanStep
-from praxis.core.execution_mode import ExecutionMode
 from praxis.llm.catalogue import LLMCatalogue
 from praxis.llm.prompt_manager import PromptManager
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import Conversation, Message, Task
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import Conversation, Message, Task
 from praxis.security.principal import Principal
 
 _logger = structlog.get_logger(__name__)
@@ -152,9 +153,7 @@ class ConversationService:
             or (conversation.user_id is not None and conversation.user_id != principal.user_id)
         ):
             # One error for both cases - see ConversationNotFoundError.
-            raise ConversationNotFoundError(
-                f"no conversation with id '{conversation_id}'"
-            )
+            raise ConversationNotFoundError(f"no conversation with id '{conversation_id}'")
         return conversation
 
     async def list_for(self, principal: Principal, *, limit: int = 50) -> list[Conversation]:
@@ -217,9 +216,7 @@ class ConversationService:
                 .scalars()
                 .all()
             )
-        return "\n".join(
-            f"{row.role}: {_truncate(row.content)}" for row in reversed(list(rows))
-        )
+        return "\n".join(f"{row.role}: {_truncate(row.content)}" for row in reversed(list(rows)))
 
     async def send(
         self,
@@ -281,9 +278,7 @@ class ConversationService:
         self._running.add(runner)
         runner.add_done_callback(self._running.discard)
 
-        return TurnStarted(
-            conversation_id=conversation_id, message_id=message_id, task_id=task_id
-        )
+        return TurnStarted(conversation_id=conversation_id, message_id=message_id, task_id=task_id)
 
     @staticmethod
     def _compose_intent(text: str, history: str, attachment_ids: list[str]) -> str:
@@ -299,8 +294,7 @@ class ConversationService:
         if attachment_ids:
             parts.append(
                 "The user has attached these uploads to this message; use them as "
-                "the source rather than searching more broadly: "
-                + ", ".join(attachment_ids)
+                "the source rather than searching more broadly: " + ", ".join(attachment_ids)
             )
         parts.append("The user now asks:\n" + text)
         return "\n\n".join(parts)
@@ -349,9 +343,7 @@ class ConversationService:
 
         answer = await self._answer_for(principal, task_id, intent_text, history)
         if answer is not None:
-            await self._write_assistant_message(
-                principal, conversation_id, task_id, answer
-            )
+            await self._write_assistant_message(principal, conversation_id, task_id, answer)
 
     async def _answer_for(
         self, principal: Principal, task_id: str, intent_text: str, history: str
@@ -436,4 +428,3 @@ class ConversationService:
         if not self._running:
             return
         await asyncio.wait(set(self._running), timeout=timeout)
-

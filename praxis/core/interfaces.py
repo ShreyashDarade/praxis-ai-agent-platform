@@ -1,9 +1,11 @@
 # praxis/core/interfaces.py
 """Core interface contracts every concrete backend implements (spec §4 DIP, §2)."""
+
 from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -138,7 +140,9 @@ class SandboxResult:
 
 class SandboxExecutor(abc.ABC):
     @abc.abstractmethod
-    async def run(self, code: str, *, timeout_seconds: int = 30) -> SandboxResult: ...
+    async def run(
+        self, code: str, *, timeout_seconds: int = 30, scratchpad: Path | None = None
+    ) -> SandboxResult: ...
 
 
 @dataclass

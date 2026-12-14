@@ -37,6 +37,7 @@ apply to `InMemoryCache`:
 - `None` is indistinguishable from "absent", because `Cache.get`'s own
   contract already collapses the two.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -102,19 +103,23 @@ class RedisCache(Cache):
         self._url = url
         self._namespace = namespace
         self._timeout_seconds = timeout_seconds
-        self._client: Redis = client if client is not None else Redis.from_url(
-            url,
-            socket_connect_timeout=timeout_seconds,
-            socket_timeout=timeout_seconds,
-            # Values are JSON text, so decoding in the client saves
-            # every call site a `.decode()` and makes a corrupt entry
-            # surface as a `UnicodeDecodeError` here rather than as a
-            # confusing bytes object three frames away.
-            decode_responses=True,
-            # A retry would multiply the timeout above by the retry
-            # count while the caller waits for a value it can compute
-            # itself. Fail fast, miss, move on.
-            retry_on_timeout=False,
+        self._client: Redis = (
+            client
+            if client is not None
+            else Redis.from_url(
+                url,
+                socket_connect_timeout=timeout_seconds,
+                socket_timeout=timeout_seconds,
+                # Values are JSON text, so decoding in the client saves
+                # every call site a `.decode()` and makes a corrupt entry
+                # surface as a `UnicodeDecodeError` here rather than as a
+                # confusing bytes object three frames away.
+                decode_responses=True,
+                # A retry would multiply the timeout above by the retry
+                # count while the caller waits for a value it can compute
+                # itself. Fail fast, miss, move on.
+                retry_on_timeout=False,
+            )
         )
         # Counted rather than merely logged: a test can assert that a
         # dead Redis produced a real degraded operation instead of a

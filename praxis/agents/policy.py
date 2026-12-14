@@ -35,6 +35,7 @@ honest outcome: a decision that could not be read is not a decision,
 and guessing an action from a malformed response would be inventing
 one.
 """
+
 from __future__ import annotations
 
 import json
@@ -44,8 +45,8 @@ from typing import Any
 import structlog
 
 from praxis.agents.contract import TaskContract
-from praxis.agents.loop import _HYPOTHESIS_KEY as _LOOP_HYPOTHESIS_KEY
-from praxis.agents.loop import Action, ActionKind, Iteration
+from praxis.agents.investigator import _HYPOTHESIS_KEY as _LOOP_HYPOTHESIS_KEY
+from praxis.agents.investigator import Action, ActionKind, Iteration
 from praxis.llm.catalogue import LLMCatalogue
 from praxis.llm.prompt_manager import PromptManager
 
@@ -106,8 +107,7 @@ def parse_action(response: str) -> Action:
         kind = ActionKind(kind_raw)
     except ValueError:
         raise ValueError(
-            f"unknown action kind '{kind_raw}'; valid kinds are "
-            f"{[k.value for k in ActionKind]}"
+            f"unknown action kind '{kind_raw}'; valid kinds are {[k.value for k in ActionKind]}"
         ) from None
 
     args = raw.get("args") or {}
@@ -196,9 +196,7 @@ class ModelPolicy:
         self._tools = tools or []
         self._agents = agents or []
 
-    async def __call__(
-        self, contract: TaskContract, iterations: list[Iteration]
-    ) -> Action:
+    async def __call__(self, contract: TaskContract, iterations: list[Iteration]) -> Action:
         # Only tools this contract actually authorizes. See the module
         # docstring: offering one it does not would spend an iteration
         # discovering the refusal.
@@ -225,4 +223,3 @@ class ModelPolicy:
             target=action.target,
         )
         return action
-

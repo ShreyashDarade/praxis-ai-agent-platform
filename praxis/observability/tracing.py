@@ -10,22 +10,28 @@ of work as a span; real parent/child nesting falls out for free from
 simply nesting these `with` blocks - OpenTelemetry's own context
 propagation (not anything Praxis-specific) tracks "the current span" and
 makes each new span a child of whatever span is active when it starts.
-`praxis.core.orchestrator.Orchestrator` wraps a task's own execution and
-each skill run; `praxis.agents.capability_factory.CapabilityFactory`
+`praxis.orchestration.orchestrator.Orchestrator` wraps a task's own execution and
+each skill run; `praxis.capabilities.synthesis.CapabilityFactory`
 wraps a synthesis attempt and its connector `describe()` call - so a
 real trace reads Orchestrator → skill-execution → connector-call, or
 Orchestrator → capability-factory-synthesize → connector-call, matching
 spec §10 exactly.
 """
+
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    ConsoleSpanExporter,
+    SimpleSpanProcessor,
+)
 from opentelemetry.trace import Span
 from opentelemetry.util.types import AttributeValue
 
@@ -61,9 +67,29 @@ def configure_tracing() -> None:
         return
 
     provider = TracerProvider(resource=Resource.create({"service.name": _SERVICE_NAME}))
-    provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
+    otlp_endpoint = os.environ.get("PRAXIS_OTLP_ENDPOINT")
+    exporter = _otlp_exporter(otlp_endpoint) if otlp_endpoint else None
+    if exporter is not None:
+        # A real collector is a network sink: batch off the request path.
+        provider.add_span_processor(BatchSpanProcessor(exporter))
+    else:
+        provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
     trace.set_tracer_provider(provider)
     _CONFIGURED = True
+
+
+def _otlp_exporter(endpoint: str):  # type: ignore[no-untyped-def]
+    """The OTLP/HTTP exporter, or None if its package is not installed.
+
+    Read from the environment rather than `Settings` because tracing is
+    configured at import time, before `Settings()` is guaranteed to
+    construct (see `praxis.api.main._build_connector_registry`).
+    """
+    try:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    except ImportError:
+        return None
+    return OTLPSpanExporter(endpoint=endpoint.rstrip("/") + "/v1/traces")
 
 
 def get_tracer() -> trace.Tracer:
@@ -79,4 +105,3 @@ def start_span(name: str, **attributes: AttributeValue) -> Iterator[Span]:
         for key, value in attributes.items():
             span.set_attribute(key, value)
         yield span
-
