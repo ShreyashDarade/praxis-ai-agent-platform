@@ -32,6 +32,8 @@ dependencies = [
     "protego>=0.4,<1.0",
     "crawlee>=1.0,<2.0",
     "tavily-python>=0.7,<1.0",
+    # Keyless fallback search engine for web_search when no Tavily key is set.
+    "ddgs>=9.0,<10.0",
     # Bounded retry of connector calls (praxis.connectors.retry).
     "tenacity>=9.0,<10.0",
     # Task queue (praxis.orchestration.task_queue/worker). Pinned to the minor
@@ -382,6 +384,11 @@ praxis = "praxis.cli:app"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# The built web frontend is git-ignored (it is build output), so it has to be
+# named here to ship in the wheel when present.
+[tool.hatch.build.targets.wheel]
+artifacts = ["praxis/web/console/**", "praxis/web/site/**"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

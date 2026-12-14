@@ -1,0 +1,9 @@
+/* Skills: detail fields, code hash, SKILL.md editor result. Tokens only. */
+.skill-h { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: 600; letter-spacing: 0; }
+.skill-fields { margin: 0; display: grid; gap: var(--s2); }
+.skill-fields > div { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
+.skill-fields dt { font-size: var(--fs-meta); color: var(--ink-3); overflow-wrap: anywhere; }
+.skill-fields dd { margin: 0; overflow-wrap: anywhere; }
+.skill-hash { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s3); background: var(--surface-2); border-radius: var(--r-sm); }
+.skill-hash code { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.skill-error { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; line-height: var(--lh-meta); }

@@ -92,6 +92,9 @@ class StopCause(str, Enum):
     PLANNER_CANNOT_REPLAN = "planner_cannot_replan"
     PAUSED = "paused"
     CANCELLED = "cancelled"
+    # The plan needs a capability no registered skill provides and none can
+    # be synthesized here; another attempt cannot change that.
+    NO_CAPABILITY = "no_capability"
 
 
 def _trim(value: Any) -> Any:

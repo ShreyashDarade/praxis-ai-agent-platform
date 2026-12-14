@@ -435,6 +435,34 @@ curl -s -X POST $API/webhook/alert -H 'Content-Type: application/json' \
 
 ---
 
+## Web console
+
+The API serves a web console at `/app/` and a launch page at `/site/` (`/`
+redirects there). Sign in with an API key; the console shows only what your
+role may do, and the API still checks every call.
+
+| Area | What you can do |
+|---|---|
+| Overview | decisions waiting for you, live work, health, token spend |
+| Tasks | start a task in any execution mode, follow it live, approve or deny a step, answer a question, cancel |
+| Conversations, Investigations | chat with evidence and limitations; run a bounded investigation |
+| Knowledge, Memory, Semantic layer | upload and index files; browse and forget memories; describe and validate a layer |
+| Skills, Agents | add a SKILL.md and approve it by code hash; inspect specialists and budgets |
+| Dashboards, Schedules, Alerts | build and refresh charted dashboards; schedule tasks; send a test alert |
+| Admin, Observability, Code | users, API keys (shown once), audit; health and metrics; `praxis code` sessions |
+
+Build it (Node 22) before starting the API; the Docker image does this for you:
+
+```bash
+cd frontend && npm ci && npm run build      # writes praxis/web/console and praxis/web/site
+npm run dev                                 # or: hot-reload dev server on :5173, proxied to the API on :8077
+```
+
+A database for dashboards and connector queries is registered with
+`PRAXIS_POSTGRES_DATABASES='[{"name": "warehouse", "dsn": "postgresql://ro@db/wh"}]'`
+(read-only). Design notes: `DESIGN.md` (the design system) and
+`frontend/SYSTEM_DESIGN.md` (the frontend architecture).
+
 ## `praxis code`: the engineering runtime
 
 An interactive coding agent for working inside a project, shipped in the

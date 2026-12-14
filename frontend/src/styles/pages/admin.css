@@ -1,0 +1,31 @@
+/* Admin: users, API keys, audit log, tenant. Tokens only. */
+.admin-toolbar { justify-content: space-between; }
+.admin-toolbar .grow { flex: 1; min-width: 200px; }
+
+.fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.fieldset > legend { padding: 0; margin-bottom: 6px; }
+.check-grid { display: grid; gap: var(--s1) var(--s4); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.check-grid .check { align-items: flex-start; min-height: 36px; padding-top: var(--s2); }
+.check-grid .check input { flex: none; margin: 1px 0 0; }
+.check-grid .check .meta { display: block; }
+.check-group-label { grid-column: 1 / -1; margin-top: var(--s2); font-size: var(--fs-meta); color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
+.check-scroll { max-height: 280px; overflow-y: auto; padding-right: var(--s2); }
+
+.chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
+
+.secret-box {
+  display: flex; align-items: flex-start; gap: var(--s2);
+  padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.secret-box code { flex: 1; min-width: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; word-break: break-all; padding-top: var(--s2); user-select: all; }
+
+.kv { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: var(--s3) var(--s5); margin: 0; font-size: var(--fs-dense); }
+.kv dt { color: var(--ink-3); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+
+.audit-filters { align-items: end; }
+.audit-detail td { background: var(--surface); }
+.audit-detail td .code-view { max-height: 320px; }
+.table td .reason { display: block; max-width: 320px; }
+.table td.actions { text-align: right; white-space: nowrap; }

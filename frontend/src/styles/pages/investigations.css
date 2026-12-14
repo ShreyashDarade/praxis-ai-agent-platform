@@ -1,0 +1,28 @@
+/* Investigations: run state, iteration timeline details, session history. Tokens only. */
+
+.inv-running { display: flex; align-items: flex-start; gap: var(--s3); }
+.inv-running .spinner { flex: none; margin-top: 3px; }
+
+.inv-run-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); }
+.inv-run-title { font-size: var(--fs-h3); line-height: var(--lh-h3); max-width: 60ch; overflow-wrap: anywhere; }
+
+.inv-answer { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch; }
+
+.inv-iter-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.inv-text { overflow-wrap: anywhere; max-width: 68ch; }
+.inv-hypothesis { border-left: 2px solid var(--line); padding-left: var(--s3); color: var(--ink-2); overflow-wrap: anywhere; max-width: 68ch; }
+.inv-error { color: var(--bad); overflow-wrap: anywhere; }
+
+.inv-details > summary { cursor: pointer; padding: 6px 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.inv-details > summary:hover { color: var(--ink); }
+.inv-details[open] > summary { margin-bottom: var(--s2); }
+
+/* History rows are buttons styled as list rows */
+.inv-history-row {
+  width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none;
+  text-align: left; cursor: pointer; color: inherit; padding: var(--s2);
+  transition: background var(--t-fast) var(--ease);
+}
+.inv-history-row:hover { background: var(--surface); }
+.inv-history-row[aria-current="true"] { background: var(--surface-2); }
+.inv-history-text { flex: 1; min-width: 0; display: grid; gap: 2px; }

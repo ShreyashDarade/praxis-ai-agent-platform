@@ -4,6 +4,14 @@
 # (the orchestrator keeps in-memory state per process; see
 # ARCHITECTURE.md §4).
 
+# The web console and launch page (frontend/), built to praxis/web/.
+FROM node:22-slim AS web
+WORKDIR /web/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN mkdir -p ../praxis/web && npm run build
+
 FROM python:3.11-slim AS builder
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
@@ -14,6 +22,8 @@ WORKDIR /build
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
 COPY pyproject.toml ./
 COPY praxis ./praxis
+COPY --from=web /web/praxis/web/console ./praxis/web/console
+COPY --from=web /web/praxis/web/site ./praxis/web/site
 RUN pip install ".[otlp]"
 
 FROM python:3.11-slim AS runtime
@@ -31,6 +41,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
 WORKDIR /app
 COPY pyproject.toml ./
 COPY praxis ./praxis
+COPY --from=web /web/praxis/web/console ./praxis/web/console
+COPY --from=web /web/praxis/web/site ./praxis/web/site
 RUN mkdir -p /data/attachments && chown -R praxis:praxis /data /app
 USER praxis
 EXPOSE 8077

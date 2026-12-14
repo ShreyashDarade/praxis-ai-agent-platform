@@ -93,7 +93,10 @@ class Agent:
             switch_cwd=session.switch_cwd,
             plan_approval=self._plan_approval,
             get_mode=lambda: session.permissions.mode,
+            ask_question=self._ask_question,
+            spawn_subagent=self._spawn_subagent,
         )
+        session.services.setdefault("subagents", [])
         from praxis.runtime.agent.commands import CommandRouter
 
         self.commands = CommandRouter(self)
@@ -871,6 +874,115 @@ class Agent:
             )
         )
         return output
+
+    # -- questions and subagents ----------------------------------------------------- #
+
+    async def _ask_question(self, questions: list[dict]) -> tuple[bool, dict[str, str]]:
+        """Shows structured questions to whoever answers prompts; returns their answers."""
+        from praxis.runtime.tools.builtin.interact import answers_from_message
+
+        s = self.session
+        request = PermissionRequest(
+            uuid.uuid4().hex[:8],
+            "ask_user_question",
+            "",
+            json.dumps(questions),
+            "The agent has a question",
+            kind="question",
+        )
+        s.emit(
+            "permission_request",
+            id=request.id,
+            tool="ask_user_question",
+            description=questions[0]["question"],
+            reason=request.reason,
+            kind="question",
+            questions=questions,
+        )
+        try:
+            answer = await self.prompter.ask(request)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a broken prompter means no answer
+            return False, {}
+        answers = answers_from_message(answer.message) if answer.allow else {}
+        s.emit("permission_result", id=request.id, allowed=bool(answers), answers=answers)
+        return bool(answers), answers
+
+    async def _spawn_subagent(self, description: str, prompt: str, read_only: bool) -> dict:
+        """Runs a child agent with a fresh context; its usage counts toward this session."""
+        import time as _time
+
+        from praxis.runtime.agent.factory import build_agent
+
+        s = self.session
+        record = {
+            "id": uuid.uuid4().hex[:8],
+            "description": description,
+            "read_only": read_only,
+            "status": "running",
+            "tools": 0,
+            "last_tool": "",
+            "started_at": _time.time(),
+            "ended_at": None,
+            "report": "",
+            "error": None,
+        }
+        s.services.setdefault("subagents", []).append(record)
+        s.emit("subagent_start", **{k: record[k] for k in ("id", "description", "read_only")})
+        tools = s.settings.tools.model_copy(
+            update={
+                "disabled": sorted(
+                    {*s.settings.tools.disabled, "agent", "ask_user_question", "enter_plan_mode"}
+                )
+            }
+        )
+        settings = s.settings.model_copy(update={"tools": tools})
+        mode = "read_only" if read_only else s.permissions.mode
+        if mode in ("plan", "bypass"):
+            mode = "default"
+        child = None
+        try:
+            child = await build_agent(
+                settings, s.cwd, model=self.model, prompter=self.prompter, mode=mode
+            )
+            child.session.services["parent_session"] = s.id
+            async for event in child.handle_input(prompt):
+                if event.kind == "tool_start":
+                    record["tools"] += 1
+                    record["last_tool"] = str(event.data.get("name", ""))
+                    s.emit(
+                        "subagent_progress",
+                        id=record["id"],
+                        tools=record["tools"],
+                        last_tool=record["last_tool"],
+                    )
+                elif event.kind == "assistant_message" and event.data.get("text"):
+                    record["report"] = event.data["text"]
+                elif event.kind == "error":
+                    record["error"] = str(event.data.get("message", "failed"))
+            s.usage.input_tokens += child.session.usage.input_tokens
+            s.usage.output_tokens += child.session.usage.output_tokens
+        except asyncio.CancelledError:
+            record["status"] = "cancelled"
+            raise
+        except Exception as exc:  # noqa: BLE001 - report the failure to the model, not crash
+            record["error"] = str(exc)
+        finally:
+            if child is not None:
+                with contextlib.suppress(Exception):
+                    await child.close()
+            if record["status"] == "running":
+                record["status"] = "failed" if record["error"] else "completed"
+            record["ended_at"] = _time.time()
+            s.emit(
+                "subagent_end",
+                id=record["id"],
+                status=record["status"],
+                tools=record["tools"],
+                report=record["report"][:2000],
+            )
+        return dict(record)
 
     # -- plan approval -------------------------------------------------------------- #
 

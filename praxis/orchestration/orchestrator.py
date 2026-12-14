@@ -57,11 +57,12 @@ from typing import Any
 
 import structlog
 
-from praxis.agents.planner import Planner
+from praxis.agents.planner import CANNOT_FULFIL, Planner
 from praxis.capabilities.execution_mode import (
     ExecutionMode,
     visible_skills,
 )
+from praxis.capabilities.skill import Skill
 from praxis.config import Settings
 from praxis.core.events import TaskEventBus, task_event_bus, task_state_snapshot
 from praxis.core.execution_graph import PlanStep, compute_levels
@@ -201,6 +202,18 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
             return False
         parameters = signature.parameters
         return "refuted_claims" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+        )
+
+    @property
+    def _planner_accepts_synthesis_flag(self) -> bool:
+        """Whether this planner can be told that new skills cannot be built."""
+        try:
+            signature = inspect.signature(self._planner.plan)
+        except (TypeError, ValueError):  # pragma: no cover - builtins/C callables
+            return False
+        parameters = signature.parameters
+        return "synthesis_available" in parameters or any(
             parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
         )
 
@@ -534,6 +547,42 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
         except Exception as exc:  # noqa: BLE001 - see docstring
             _logger.warning("ledger_persist_failed", task_id=task_id, error=str(exc))
 
+    @staticmethod
+    def _missing_capability(steps: list[PlanStep], available: list[Skill]) -> dict[str, Any] | None:
+        """The result for a plan that needs a skill nobody provides, or None.
+
+        Covers both the planner saying so (`cannot_fulfil`) and the planner
+        naming a skill that is not registered.
+        """
+        names = {skill.name for skill in available}
+        unknown = [s for s in steps if s.skill_name not in names]
+        if not unknown:
+            return None
+        declared = next((s for s in unknown if s.skill_name == CANNOT_FULFIL), None)
+        if declared is not None:
+            need = str(declared.args.get("missing") or "a capability this deployment lacks")
+            reason = str(declared.args.get("reason") or "")
+        else:
+            need = ", ".join(sorted({s.skill_name for s in unknown}))
+            reason = ""
+        web_words = ("web", "news", "search", "internet", "browse", "url", "site", "online")
+        hint = (
+            "Turn on the web tools (PRAXIS_WEB_TOOLS_ENABLED=true; search uses Tavily when "
+            "PRAXIS_TAVILY_API_KEY is set, otherwise DuckDuckGo)."
+            if any(w in (need + " " + reason).lower() for w in web_words)
+            and not {"web_search", "web_read"} & names
+            else "Add a skill that does this, or enable capability synthesis (a Docker "
+            "sandbox) so Praxis can build one for approval."
+        )
+        error = f"No available skill can do this: it needs {need}."
+        return {
+            "error": error,
+            "summary": " ".join(part for part in (error, reason, hint) if part),
+            "missing": need,
+            "hint": hint,
+            "available_skills": sorted(names),
+        }
+
     async def _write_blocker(self, task_id: str, ledger: Ledger) -> None:
         """Attaches the harness's blocker to a stopped task's result.
 
@@ -664,6 +713,8 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
                 verdicts = ledger.refuted_summary()
                 if verdicts:
                     plan_kwargs["refuted_claims"] = verdicts
+            if self._planner_accepts_synthesis_flag:
+                plan_kwargs["synthesis_available"] = self._capability_factory is not None
             steps = await self._planner.plan(
                 intent_text,
                 visible_skills(self._skills.all_skills(), mode),
@@ -678,6 +729,36 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
         checklist = [
             {"content": describe_step(step), "status": "pending", "reason": None} for step in steps
         ]
+
+        # Without a capability factory an unknown skill name can never run:
+        # stop now with the reason, instead of executing a doomed plan and
+        # re-planning into renamed versions of the same missing skill.
+        if self._capability_factory is None:
+            missing = self._missing_capability(
+                steps, visible_skills(self._skills.all_skills(), mode)
+            )
+            if missing is not None:
+                async with self._store.session() as session:
+                    stored = await session.get(Task, task_id)
+                    assert stored is not None
+                    stored.checklist = checklist
+                    stored.plan = plan_to_json(steps)
+                    stored.status = "failed"
+                    stored.result = missing
+                    await session.commit()
+                await self._publish_state(stored)
+                if ledger is not None:
+                    ledger.stop(StopCause.NO_CAPABILITY, detail=missing["error"])
+                    await self._write_blocker(task_id, ledger)
+                with bind_correlation_id(correlation_id):
+                    _logger.info("task_no_capability", task_id=task_id, missing=missing["missing"])
+                settled = await self._outcome(task_id)
+                return AttemptOutcome(
+                    status=settled.status,
+                    failure_text=settled.failure_text,
+                    correlation_id=settled.correlation_id,
+                    stalled=True,
+                )
 
         # `compute_levels` is no longer the executor, but it is still
         # the validator: LangGraph would happily build a cyclic graph,

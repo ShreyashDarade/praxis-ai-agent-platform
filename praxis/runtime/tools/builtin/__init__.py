@@ -6,11 +6,13 @@ from praxis.runtime.tools.builtin import (  # noqa: F401
     delete,
     files,
     git,
+    interact,
     meta,
     notebook,
     notes,
     platform,
     search,
     tasks,
+    web,
     worktree,
 )

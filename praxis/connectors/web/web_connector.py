@@ -45,7 +45,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from praxis.connectors.factory import ConnectorFactory, register_connector_factory, required
+from praxis.connectors.factory import ConnectorFactory, register_connector_factory
 from praxis.connectors.web import guarded_fetch, robots, untrusted
 from praxis.connectors.web.crawler import CrawlLimits, crawl_site
 from praxis.connectors.web.errors import (
@@ -54,7 +54,7 @@ from praxis.connectors.web.errors import (
     SearchProviderNotConfiguredError,
 )
 from praxis.connectors.web.extract import extract_text
-from praxis.connectors.web.search_provider import SearchProvider, TavilySearchProvider
+from praxis.connectors.web.search_provider import SearchProvider, build_search_provider
 from praxis.core.interfaces import Connector, ConnectorDescription, HealthStatus
 from praxis.llm.catalogue import LLMCatalogue
 from praxis.llm.prompt_manager import PromptManager
@@ -135,7 +135,9 @@ class WebConnector(Connector):
     # search
     # ------------------------------------------------------------------ #
 
-    async def search(self, objective: str, queries: list[str], max_results: int = 5) -> list[dict]:
+    async def search(
+        self, objective: str, queries: list[str], max_results: int = 5, *, news: bool = False
+    ) -> list[dict]:
         """Runs every query in `queries` against the configured search
         provider, deduping results by URL across queries. `objective`
         is accepted (per this phase's declared signature) for future
@@ -157,7 +159,7 @@ class WebConnector(Connector):
         seen_urls: set[str] = set()
         results: list[dict] = []
         for query in queries:
-            items = await self._search_provider.search(query, max_results=max_results)
+            items = await self._search_provider.search(query, max_results=max_results, news=news)
             for item in items:
                 if item.url in seen_urls:
                     continue
@@ -272,11 +274,9 @@ class WebConnector(Connector):
 register_connector_factory(
     ConnectorFactory(
         name="web",
-        is_configured=lambda settings: bool(settings.tavily_api_key),
-        build=lambda settings: WebConnector(
-            search_provider=TavilySearchProvider(
-                api_key=required(settings.tavily_api_key, setting="tavily_api_key")
-            )
-        ),
+        # With the web tools on, search always has an engine: Tavily when a
+        # key is set, otherwise keyless DuckDuckGo (build_search_provider).
+        is_configured=lambda settings: settings.web_tools_enabled or bool(settings.tavily_api_key),
+        build=lambda settings: WebConnector(search_provider=build_search_provider(settings)),
     )
 )

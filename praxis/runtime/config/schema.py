@@ -56,7 +56,11 @@ class PermissionsSection(_Section):
     # plan         read-only until a plan is approved, then `after_plan_mode`
     # bypass       everything runs, but only inside the workspace + additional_dirs, and deny
     #              rules still apply (full automatic within explicit boundaries)
-    mode: Literal["read_only", "default", "accept_edits", "plan", "bypass"] = "default"
+    # auto         workspace edits and read-only/test commands run; other commands ask
+    # dont_ask     nothing asks: anything not allowed by rule or mode is denied
+    mode: Literal["read_only", "default", "accept_edits", "plan", "auto", "dont_ask", "bypass"] = (
+        "default"
+    )
     # Rules look like `bash(git status*)`, `edit(src/**)`, `read(.env)`, or a bare
     # tool name. Precedence: deny > ask > allow. Lists concatenate across layers.
     allow: list[str] = Field(default_factory=list)

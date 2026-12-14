@@ -38,7 +38,7 @@ from typing import Any
 from praxis.capabilities.registry import register_skill
 from praxis.capabilities.skill import Skill, SkillConfigurationError
 from praxis.config import Settings
-from praxis.connectors.web.search_provider import TavilySearchProvider
+from praxis.connectors.web.search_provider import SearchProviderError, build_search_provider
 from praxis.connectors.web.settings import web_tools_enabled
 from praxis.connectors.web.web_connector import WebConnector
 
@@ -52,6 +52,8 @@ class WebSearchSkill(Skill):
         "objective": "why this search is being run, to steer relevance",
         "queries": "list of search query strings",
         "max_results": "max results per query (optional, default 5)",
+        "news": "true to search recent, dated news articles (today's news, latest headlines); "
+        "default false searches the general web",
     }
     outputs = {"results": "list of {title, url, content} search hits, deduped by url"}
 
@@ -60,18 +62,16 @@ class WebSearchSkill(Skill):
         queries = kwargs["queries"]
         max_results = kwargs.get("max_results", _DEFAULT_MAX_RESULTS)
 
-        settings = Settings()
-        if not settings.tavily_api_key:
-            raise SkillConfigurationError(
-                "web_search requires PRAXIS_TAVILY_API_KEY to be configured; refusing to "
-                "return an empty result set disguised as a real search"
-            )
-
-        connector = WebConnector(
-            search_provider=TavilySearchProvider(api_key=settings.tavily_api_key)
-        )
+        news = str(kwargs.get("news", False)).strip().lower() in ("true", "1", "yes")
+        if isinstance(queries, str):
+            queries = [queries]
+        try:
+            provider = build_search_provider(Settings())
+        except SearchProviderError as exc:
+            raise SkillConfigurationError(str(exc)) from exc
+        connector = WebConnector(search_provider=provider)
         results = await connector.search(
-            objective=objective, queries=queries, max_results=max_results
+            objective=objective, queries=queries, max_results=max_results, news=news
         )
         return {"results": results}
 

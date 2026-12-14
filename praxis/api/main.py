@@ -21,6 +21,7 @@ from praxis.api.routes import (
     conversations,
     dashboards,
     health,
+    identity,
     investigations,
     memory,
     schedules,
@@ -28,6 +29,7 @@ from praxis.api.routes import (
     skills,
     tasks,
 )
+from praxis.api.web import mount_web
 from praxis.config import Settings
 from praxis.persistence.db import dispose_shared_engines
 from praxis.security.policy import Permission
@@ -91,7 +93,9 @@ for _module in (
     memory,
     semantic,
     investigations,
+    identity,
 ):
     app.include_router(_module.router)
 
 _mount_code_api(app)
+mount_web(app)

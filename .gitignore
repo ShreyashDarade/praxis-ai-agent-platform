@@ -23,6 +23,8 @@ dist/
 .env
 !.env.example
 # OS
+e2e/
+reports/
 .DS_Store
 Thumbs.db
 
@@ -70,3 +72,10 @@ Prompt.txt
 # Quarantined ones already ignored above; a promoted one (approval off)
 # lands in the package dir and is still a build artifact, not code to track.
 praxis/skills/synthesized_*.py
+
+# Web frontend: dependencies and build output (built by `npm run build` or the Dockerfile's web stage)
+frontend/node_modules/
+praxis/web/console/
+praxis/web/site/
+frontend/site/.taste-skill/
+frontend/site/shots/

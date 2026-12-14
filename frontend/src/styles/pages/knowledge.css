@@ -1,0 +1,22 @@
+/* Knowledge: upload drop zone and per-file results. Tokens only. */
+.dropzone {
+  display: grid; justify-items: center; gap: var(--s3); text-align: center;
+  padding: var(--s7) var(--s5); border: 1px dashed var(--line); border-radius: var(--r-md);
+  background: var(--surface); color: var(--ink-2);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.dropzone svg.dropzone-icon { width: 28px; height: 28px; color: var(--ink-3); }
+.dropzone[data-over="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.dropzone[data-disabled="true"] { opacity: 0.6; }
+.dropzone .types { max-width: 60ch; }
+
+.upload-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.upload-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s3); align-items: center;
+  padding: var(--s3) var(--s2); border-bottom: 1px solid var(--line); font-size: var(--fs-dense);
+}
+.upload-list li:last-child .upload-row { border-bottom: 0; }
+.upload-row .name { font-weight: 500; overflow-wrap: anywhere; }
+.upload-row .detail { grid-column: 1 / -1; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); overflow-wrap: anywhere; }
+.upload-row .detail.bad { color: var(--bad); }
+.upload-row .badge .spin { animation: spin 0.8s linear infinite; }

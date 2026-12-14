@@ -16,7 +16,46 @@ from praxis.runtime.permissions.rules import (
 from praxis.runtime.tools.base import Category, Tool
 
 Action = Literal["allow", "ask", "deny"]
-MODES = ("read_only", "default", "accept_edits", "plan", "bypass")
+MODES = ("read_only", "default", "accept_edits", "plan", "auto", "dont_ask", "bypass")
+
+# Commands `auto` mode may run unasked when no part of the line is risky. A first word
+# alone is not enough for tools with side effects, so those list their safe forms.
+AUTO_SAFE_COMMANDS = (
+    "ls",
+    "dir",
+    "cat",
+    "type",
+    "head",
+    "tail",
+    "wc",
+    "pwd",
+    "echo",
+    "grep",
+    "rg",
+    "tree",
+    "stat",
+    "file",
+    "which",
+    "where",
+    "sort",
+    "uniq",
+    "diff",
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+    "git branch",
+    "git rev-parse",
+    "python -m pytest",
+    "pytest",
+    "npm test",
+    "npm run test",
+    "npm run lint",
+    "ruff check",
+    "mypy",
+    "node --version",
+    "python --version",
+)
 
 
 @dataclass(frozen=True)
@@ -65,6 +104,23 @@ class PermissionEngine:
             raise ConfigError("bypass mode is disabled; set permissions.allow_bypass = true")
         self._mode = mode
 
+    def describe_rules(self) -> dict:
+        """Rules and session approvals, for management views."""
+        return {
+            "mode": self._mode,
+            "allow": [str(r) for r in self._allow],
+            "ask": [str(r) for r in self._ask],
+            "deny": [str(r) for r in self._deny],
+            "additional_dirs": [str(d) for d in self._extra],
+            "session_allowed": [{"tool": t, "target": g} for t, g in sorted(self._session_allow)],
+            "bypass_allowed": self._allow_bypass,
+        }
+
+    def forget_session_approvals(self) -> int:
+        count = len(self._session_allow)
+        self._session_allow.clear()
+        return count
+
     def remember(self, tool: Tool, target: str) -> None:
         self._session_allow.add((tool.name, target))
 
@@ -74,6 +130,13 @@ class PermissionEngine:
     # -- decision -------------------------------------------------------- #
 
     def check(self, tool: Tool, args: dict) -> Decision:
+        decision = self._check(tool, args)
+        if decision.action == "ask" and self._mode == "dont_ask":
+            # Nobody is asked: what is not pre-approved simply does not run.
+            return Decision("deny", f"dont_ask mode: not pre-approved ({decision.reason})")
+        return decision
+
+    def _check(self, tool: Tool, args: dict) -> Decision:
         target = tool.match_target(args)
         if tool.name == "bash":
             commands = parse_command(target)
@@ -132,11 +195,21 @@ class PermissionEngine:
 
         if tool.category in (Category.READ, Category.META) or in_scratch:
             return Decision("allow", f"{tool.category.value} access")
-        if tool.category is Category.EDIT and self._mode == "accept_edits":
-            return Decision("allow", "accept_edits mode")
+        if tool.category is Category.EDIT and self._mode in ("accept_edits", "auto"):
+            return Decision("allow", f"{self._mode} mode")
+        if self._mode == "auto" and tool.name == "bash" and self._auto_safe(commands):
+            return Decision("allow", "auto mode: read-only or test command")
         return Decision("ask", f"{tool.category.value} needs approval in {self._mode} mode")
 
     # -- helpers ----------------------------------------------------------- #
+
+    @staticmethod
+    def _auto_safe(commands: list[ShellCommand]) -> bool:
+        def safe(text: str) -> bool:
+            words = " ".join(text.split())
+            return any(words == c or words.startswith(c + " ") for c in AUTO_SAFE_COMMANDS)
+
+        return bool(commands) and all(not c.risky and safe(c.text) for c in commands)
 
     def _explicitly_allowed(self, tool: Tool, commands: list[ShellCommand], target: str) -> bool:
         if tool.name == "bash":

@@ -89,6 +89,7 @@ class CommandRouter:
             core,
             engineering,
             plugins,
+            sessions,
             workspace,
         )
 

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Praxis console: run, approve and inspect agent tasks." />
+    <meta name="theme-color" content="#0D0D0C" />
+    <link rel="icon" type="image/svg+xml" href="/app/favicon.svg" />
+    <title>Praxis Console</title>
+    <script>
+      // Apply the saved theme before paint to avoid a flash.
+      try { const t = localStorage.getItem("praxis.theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

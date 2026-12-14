@@ -1,0 +1,11 @@
+/* Memory: readable values and long keys. Tokens only. */
+.mem-table td { vertical-align: top; }
+.mem-key-cell { max-width: 300px; }
+.mem-key { font-family: var(--font-mono); font-size: 13px; line-height: var(--lh-dense); overflow-wrap: anywhere; }
+.mem-value-cell { max-width: 420px; min-width: 220px; }
+.mem-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-fields { margin: 0; display: grid; gap: var(--s1); }
+.mem-fields > div { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: var(--s3); }
+.mem-fields dt { color: var(--ink-3); font-size: var(--fs-meta); line-height: var(--lh-dense); text-transform: capitalize; }
+.mem-fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.mem-json { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -65,6 +65,8 @@ class ConnectorResolver(Protocol):
     def __call__(self, name: str) -> Connector: ...
 
 
+ROWS_RETURNED = 500  # rows per panel included in a refresh response
+
 @dataclass
 class PanelRefreshResult:
     """What happened to one panel."""
@@ -87,6 +89,9 @@ class PanelRefreshResult:
             "title": self.title,
             "succeeded": self.succeeded,
             "row_count": len(self.rows),
+            # The first rows themselves, so a client can draw the panel without
+            # re-running its query; capped to keep the response bounded.
+            "rows": self.rows[:ROWS_RETURNED],
             "provenance": self.provenance.to_dict(),
             "error": self.error,
             "skipped_reason": self.skipped_reason,
