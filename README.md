@@ -143,7 +143,8 @@ Purposes you can point at a model: `planning`, `routing`,
 export PRAXIS_REQUIRE_SKILL_APPROVAL=true   # generated code needs sign-off (default on)
 export PRAXIS_MAX_REPLAN_ATTEMPTS=2         # retries after a failed plan
 export PRAXIS_VERIFY_COMPLETION=true        # have a model check the answer fits the question
-export DOCKER_HOST=tcp://localhost:2375     # if the sandbox can't find your Docker socket
+export PRAXIS_SANDBOX_DOCKER_HOST=tcp://localhost:2375   # if the sandbox can't find your Docker socket
+export PRAXIS_EXECUTION_MODE=queued         # run tasks on workers instead of in the request (see below)
 ```
 
 ---
@@ -344,8 +345,45 @@ files you pass are written there, the container sees the folder as
 `/scratch` (read-write, and the working directory), and the files the code
 leaves behind come back in the step's output. The container has no network,
 a read-only root, dropped capabilities and CPU, memory and process limits;
-the scratchpad refuses path traversal and symlink tricks and caps file and
-total size. Nothing runs until a person approves the exact code.
+the scratchpad refuses path traversal, symlink tricks and names that are not
+valid on every platform, and caps file and total size. Nothing runs until a
+person approves the exact code.
+
+Every bound is a setting (`praxis/sandbox/settings.py`): image, memory, CPU,
+process count, tmpfs size, timeouts and scratchpad quotas, for example
+`PRAXIS_SANDBOX_MEM_LIMIT=512m` or `PRAXIS_SANDBOX_MAX_TIMEOUT_SECONDS=120`.
+An invalid value keeps the skill off rather than starting it misconfigured.
+
+### Web search, reading and crawling
+
+Off by default; turn on with `PRAXIS_WEB_TOOLS_ENABLED=true` (search also
+needs `PRAXIS_TAVILY_API_KEY`). Three skills: `web_search`, `web_read` and
+`web_crawl`. Only a URL that already appears in the request or an earlier
+result may be fetched, so a prompt-injected page cannot send the agent
+somewhere new. Every fetch is SSRF-checked and pinned to a validated IP,
+robots.txt is honoured (Protego, wildcards included), the page body is
+extracted with trafilatura (navigation and boilerplate dropped, tables
+kept), and crawls run on Crawlee within page, depth, byte and time budgets.
+Fetched text is distilled and marked untrusted before the planner sees it.
+
+### Queued execution and workers
+
+By default a task runs inside the `POST /intent` request. With
+`PRAXIS_EXECUTION_MODE=queued` the API stores the task, enqueues it and
+answers `202`; workers run it:
+
+```bash
+python -m praxis.cli worker            # run as many as you like, on any host
+```
+
+The queue is [PgQueuer](https://github.com/janbjorge/pgqueuer) on the same
+PostgreSQL (schema from Liquibase changeset `0011`). Each task goes to one
+worker; a worker that dies stops heartbeating and its task is picked up by
+another; a failing task is retried with backoff up to
+`PRAXIS_QUEUE_MAX_ATTEMPTS` (deliveries lost with a crashed worker count
+too) and then marked failed. Tasks run as the user who submitted them.
+Operator commands come with PgQueuer (set `PGDSN` to the database first):
+`pgq dashboard`, `pgq failed`, `pgq requeue <id>`, `pgq stale`.
 
 ### Querying a connector directly
 
@@ -397,6 +435,25 @@ curl -s -X POST $API/webhook/alert -H 'Content-Type: application/json' \
 
 ---
 
+## `praxis code`: the engineering runtime
+
+An interactive coding agent for working inside a project, shipped in the
+same package:
+
+```bash
+praxis code                                   # interactive terminal (history, Tab-completes /commands)
+praxis code -p "fix the failing test" --output-format json
+praxis code serve                             # HTTP + SSE; `serve --stdio` for IDEs
+praxis code cmd "/plugin list"                # any slash command, no model needed
+```
+
+It has file, shell, search, notebook (real Jupyter kernel) and browser
+tools; permission modes and rules; hooks; checkpoints with rewind; git
+worktrees; context compaction; skills, plugins and a marketplace; a
+project scratchpad; background tasks, `/loop` and cron. Every setting is
+layered and overridable (`--set section.key=value`). See
+[`praxis/runtime/README.md`](praxis/runtime/README.md).
+
 ## Extending it
 
 A connector or a skill is one new file, no core edits:
@@ -422,6 +479,8 @@ pip install -e ".[redis]"     # distributed cache
 pip install -e ".[s3]"        # S3-compatible blob storage
 pip install -e ".[mongodb]"   # MongoDB connector
 pip install -e ".[neo4j]"     # Neo4j connector
+pip install -e ".[browser]"   # Playwright, for the praxis code browser tool
+pip install -e ".[otlp]"      # export traces over OTLP
 pip install -e ".[all]"
 ```
 
@@ -443,11 +502,19 @@ Defaults need no managed service: in-process cache, filesystem blobs.
 
 | Path | What lives there |
 |---|---|
-| `praxis/core/` | Orchestrator, graph engine, checkpointing, evidence ledger, completion gate |
-| `praxis/agents/` | Planner, skills, specialists, delegation, critic, budgets, agentic loop, schedules |
-| `praxis/connectors/` | One package per connector, self-registering |
+| `praxis/core/` | Contracts only: interfaces, execution graph types, events, exceptions |
+| `praxis/orchestration/` | Orchestrator, LangGraph engine and checkpointer, evidence ledger, completion gate, task queue and worker (PgQueuer) |
+| `praxis/agents/` | Planner, specialists, delegation, critic, answering, the investigator loop |
+| `praxis/capabilities/` | Skill and procedure registries, SKILL.md procedures, capability synthesis, publication |
+| `praxis/skills/` | Built-in skills (web, documents, connectors, charts, sandbox), self-registering |
+| `praxis/scheduling/` | Scheduler, schedule runner, dead-letter queue |
+| `praxis/connectors/` | One package per connector, self-registering (`web/` = guarded fetch, robots, extraction, crawler) |
 | `praxis/ingestion/` | Parsers, chunkers, embedders, typed tables |
-| `praxis/memory/` | Postgres, pgvector, graph and blob stores |
+| `praxis/persistence/` | Postgres store, ORM models by domain, pgvector, graph and blob stores |
+| `praxis/memory/` | Memory types for preferences, facts and episodes |
+| `praxis/sandbox/` | Docker executor, per-task scratchpad, sandbox settings |
+| `praxis/api/` | FastAPI app, routes, `container.py` (the composition root) |
+| `praxis/runtime/` | `praxis code`: the interactive engineering runtime (see its README) |
 | `praxis/security/` | Principals, policy, approvals, audit, redaction |
 | `praxis/safety/` | SQL guard, output validation, untrusted content |
 | `praxis/analytics/` | Dashboard spec, validation, rendering, refresh |
