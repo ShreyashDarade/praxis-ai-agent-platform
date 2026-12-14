@@ -24,6 +24,7 @@ factories): one new file with a `register_agent(...)` call at import
 time adds a specialist, with zero edits to orchestration code - which
 is the prompt's central "write once" architectural requirement.
 """
+
 from __future__ import annotations
 
 import abc
@@ -32,8 +33,8 @@ import pkgutil
 from dataclasses import dataclass, field
 from typing import Any
 
-from praxis.agents.budget import Budget, BudgetTracker
 from praxis.agents.contract import SpecialistResult, TaskContract
+from praxis.llm.budget import Budget, BudgetTracker
 
 
 @dataclass(frozen=True)

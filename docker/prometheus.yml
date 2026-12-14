@@ -12,3 +12,12 @@ scrape_configs:
     honor_labels: true
     static_configs:
       - targets: ["pushgateway:9091"]
+
+  # The Praxis API's own metrics (LLM calls/tokens/cost, cache hit rate,
+  # task and skill latency, connector failures, DLQ depth). Only present
+  # when the `app` compose profile is running; otherwise this target is
+  # simply reported down.
+  - job_name: praxis-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8077"]

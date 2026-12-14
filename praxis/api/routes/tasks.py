@@ -1,7 +1,7 @@
 # praxis/api/routes/tasks.py
 """Task lifecycle routes (spec §7, §8, §9, §14) - split out of
 `praxis.api.main`, which still owns the `Orchestrator` singleton
-(`main._get_orchestrator()`) every route here drives.
+(`container.get_orchestrator()`) every route here drives.
 
 - `POST /intent`: ad-hoc ask -> a new `Task`.
 - `POST /webhook/alert`: async incident trigger (spec §16.1 step 1),
@@ -14,21 +14,31 @@
   `ClarificationRequest` and resumes (spec §8).
 - `WS /tasks/{task_id}/stream`: live status/log stream.
 """
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import BaseModel, Field, field_validator
 
+from praxis.api import container
 from praxis.api.dependencies import authorize_resource_or_404, require
+from praxis.capabilities.execution_mode import ExecutionMode
 from praxis.config import Settings
 from praxis.core.events import task_event_bus, task_state_snapshot
-from praxis.core.execution_mode import ExecutionMode
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import Task
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import Task
 from praxis.security.approval import ApprovalBindingError, ApprovalExpiredError
 from praxis.security.authentication import (
     AuthenticationError,
@@ -42,7 +52,14 @@ router = APIRouter()
 
 
 class IntentRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=100_000)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value
     # Phase 11 (spec §16.2's literal example payload: `{"text": "...",
     # "connector": "customer-db"}`) - optional, forwarded verbatim to
     # `Orchestrator.start_task`'s own `connector_name` (see its
@@ -65,22 +82,53 @@ class ClarifyRequest(BaseModel):
     answer: str
 
 
+async def _submit(
+    intent_text: str,
+    *,
+    principal: Principal,
+    response: Response | None = None,
+    connector_name: str | None = None,
+    mode: ExecutionMode = ExecutionMode.EXECUTE,
+) -> dict[str, Any]:
+    """Runs a task inline (default) or enqueues it for a worker.
+
+    `inline` awaits the whole run inside the request, exactly as before.
+    `queued` persists the task, enqueues it, and returns 202 immediately:
+    request latency no longer includes LLM work, and the task survives an
+    API restart because a worker (not this process) executes it.
+    """
+
+    settings = Settings()
+    orchestrator = container.get_orchestrator()
+    if settings.execution_mode != "queued":
+        task_id = await orchestrator.start_task(
+            intent_text, connector_name=connector_name, principal=principal, mode=mode
+        )
+        return {"task_id": task_id}
+
+    task_id = await orchestrator.create_task(
+        intent_text, connector_name=connector_name, principal=principal, mode=mode
+    )
+    await container.get_task_queue().enqueue(task_id, principal=principal)
+    if response is not None:
+        response.status_code = 202
+    return {"task_id": task_id, "status": "queued"}
+
+
 @router.post("/intent", status_code=201)
 async def create_intent(
     body: IntentRequest,
     principal: Annotated[Principal, Depends(require(Permission.TASK_CREATE))],
+    response: Response,
 ) -> dict[str, Any]:
     """Ad-hoc ask -> a new `Task`, run through the Orchestrator (spec §14)."""
-    from praxis.api import main  # deferred: `main` imports this module
-
-    orchestrator = main._get_orchestrator()
-    task_id = await orchestrator.start_task(
+    return await _submit(
         body.text,
-        connector_name=body.connector,
         principal=principal,
+        response=response,
+        connector_name=body.connector,
         mode=body.mode,
     )
-    return {"task_id": task_id}
 
 
 @router.post("/webhook/alert", status_code=201)
@@ -147,11 +195,7 @@ async def webhook_alert(request: Request) -> dict[str, Any]:
     # machine-to-machine trigger, authenticated at the network/ingress
     # layer). Attributing it to a real user would be a lie in the audit
     # trail; attributing it to `system` is the truth.
-    from praxis.api import main  # deferred: `main` imports this module
-
-    orchestrator = main._get_orchestrator()
-    task_id = await orchestrator.start_task(intent_text, principal=SYSTEM_PRINCIPAL)
-    return {"task_id": task_id}
+    return await _submit(intent_text, principal=SYSTEM_PRINCIPAL)
 
 
 @router.get("/tasks/{task_id}")
@@ -226,9 +270,7 @@ async def approve_task(
     finally:
         await store.dispose()
 
-    from praxis.api import main  # deferred: `main` imports this module
-
-    orchestrator = main._get_orchestrator()
+    orchestrator = container.get_orchestrator()
     try:
         await orchestrator.resume_after_approval(task_id, body.approved, principal=principal)
     except KeyError as exc:
@@ -262,7 +304,7 @@ async def cancel_task(
     a cancellation flag the running step loop checks between steps,
     cancels any in-flight asyncio work for this task, and marks every
     descendant task cancelled too (see
-    `praxis.core.orchestrator.Orchestrator.cancel_task`). A step already
+    `praxis.orchestration.orchestrator.Orchestrator.cancel_task`). A step already
     mid-execution is allowed to finish rather than being killed
     mid-write - a half-applied external mutation would be far worse
     than one extra completed step.
@@ -282,9 +324,7 @@ async def cancel_task(
     finally:
         await store.dispose()
 
-    from praxis.api import main  # deferred: `main` imports this module
-
-    orchestrator = main._get_orchestrator()
+    orchestrator = container.get_orchestrator()
     try:
         cancelled = await orchestrator.cancel_task(task_id, principal=principal)
     except KeyError as exc:
@@ -329,8 +369,7 @@ async def clarify_task(
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"task '{task_id}' is not awaiting clarification "
-                        f"(status: '{task.status}')"
+                        f"task '{task_id}' is not awaiting clarification (status: '{task.status}')"
                     ),
                 )
             task.pending_input = None
@@ -345,7 +384,7 @@ async def clarify_task(
 # A task in either of these is done, for good, no further event will
 # ever be published for it (`Orchestrator._advance`/`_process_level`/
 # `_synthesize_missing_skill`/`resume_after_approval` - see
-# praxis/core/orchestrator.py) - the one condition `stream_task` below
+# praxis/orchestration/orchestrator.py) - the one condition `stream_task` below
 # uses to know when to stop forwarding events and close the socket.
 _TERMINAL_TASK_STATUSES = {"completed", "failed", "cancelled"}
 

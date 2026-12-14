@@ -4,7 +4,7 @@
 `praxis.connectors.postgres.postgres_connector.PostgresConnector` talks to
 asyncpg directly, which is exactly what makes it Postgres-only. This
 connector goes through SQLAlchemy's async engine instead - the same
-dialect abstraction `praxis.memory.db.PostgresStore` already uses for
+dialect abstraction `praxis.persistence.db.PostgresStore` already uses for
 Praxis's own metadata store - so the *same* code works against
 Postgres, MySQL, SQLite, MSSQL, etc., provided the right async driver
 is installed for whichever DSN is passed in (e.g.
@@ -22,6 +22,7 @@ a test, a deployment's own startup code), never auto-registered by
 should be added: a global DSN field for "the" SQL database is exactly
 the assumption that stops this connector serving several.
 """
+
 from __future__ import annotations
 
 import re

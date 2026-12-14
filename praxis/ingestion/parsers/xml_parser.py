@@ -64,6 +64,7 @@ What is NOT mitigated, stated honestly
   "parsed successfully" says nothing about the document being the shape
   its producer intended.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -194,9 +195,7 @@ class XmlParser(Parser):
 def _element_line(element: ET.Element, depth: int) -> str:
     parts = [f"{_INDENT * depth}{_local_name(element.tag)}"]
     if element.attrib:
-        rendered = ", ".join(
-            f"{_local_name(key)}={value}" for key, value in element.attrib.items()
-        )
+        rendered = ", ".join(f"{_local_name(key)}={value}" for key, value in element.attrib.items())
         parts.append(f" [{rendered}]")
     text = (element.text or "").strip()
     if text:
@@ -294,4 +293,3 @@ def _refuse_doctype(text: str) -> None:
 
 
 register_parser(XmlParser())
-

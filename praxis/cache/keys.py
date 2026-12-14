@@ -47,6 +47,7 @@ because `~` is not a legal encoded tenant id (see `_encode`), so the
 untenanted and tenanted keyspaces stay disjoint without either caller
 knowing about the other.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -71,7 +72,7 @@ _KEY_SEPARATOR = ":"
 # a key: a tenant id is free-form text from a database row, and a `:`
 # in it would silently re-partition the key into different fields. `-`
 # is inside the set because tenant ids here are UUIDs
-# (`praxis.memory.models.DEFAULT_TENANT_ID`), and forcing every one of
+# (`praxis.persistence.models.DEFAULT_TENANT_ID`), and forcing every one of
 # them through the escaping branch below would make every key in the
 # system carry a digest suffix for no benefit.
 _SAFE_COMPONENT_RE = re.compile(r"[^A-Za-z0-9_.\-]")
@@ -182,9 +183,7 @@ class CacheKey:
     def value(self) -> str:
         """The key string handed to `Cache.get`/`Cache.set`."""
         tenant = _encode(self.tenant_id) if self.tenant_id is not None else NO_PRINCIPAL
-        return _KEY_SEPARATOR.join(
-            (self.scope, tenant, self.permissions_digest, self.parts_digest)
-        )
+        return _KEY_SEPARATOR.join((self.scope, tenant, self.permissions_digest, self.parts_digest))
 
     def __str__(self) -> str:
         return self.value
@@ -252,4 +251,3 @@ def authorize_cache_hit(principal: Principal | None, entry_tenant_id: str | None
         principal_tenant=principal_tenant or NO_PRINCIPAL,
         resource_tenant=entry_tenant_id or NO_PRINCIPAL,
     )
-

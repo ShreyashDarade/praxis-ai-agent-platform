@@ -16,6 +16,7 @@ the credential step is skipped - so the authorization path is exercised
 identically in both modes rather than being a branch that is never run
 in development and then fails in production.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -25,7 +26,7 @@ import structlog
 from fastapi import Depends, Header, HTTPException, Request
 
 from praxis.config import Settings
-from praxis.memory.db import PostgresStore
+from praxis.persistence.db import PostgresStore
 from praxis.security.audit import AuditLogger
 from praxis.security.authentication import (
     AuthenticationError,
@@ -248,9 +249,7 @@ async def authorize_resource(
             principal_tenant=principal.tenant_id,
             resource_tenant=resource_tenant_id,
         )
-        raise HTTPException(
-            status_code=404, detail=f"no {resource_type} with id '{resource_id}'"
-        )
+        raise HTTPException(status_code=404, detail=f"no {resource_type} with id '{resource_id}'")
     raise HTTPException(status_code=403, detail=decision.reason)
 
 
@@ -298,4 +297,3 @@ async def authorize_resource_or_404(
         # on a `NoReturn` the checker cannot infer conditionally.
         raise HTTPException(status_code=404, detail=f"no {resource_type} with id '{resource_id}'")
     return record
-

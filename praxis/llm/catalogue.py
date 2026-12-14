@@ -34,16 +34,17 @@ guessed from wall-clock timing, which is flaky): a test asserting
 is asserting on the one thing that actually matters, "did a second real
 network call happen," not on how long either call took.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-from praxis.agents.budget import BudgetTracker
 from praxis.cache import scopes
 from praxis.cache.keys import CacheKey
 from praxis.cache.memory_cache import InMemoryCache
 from praxis.core.interfaces import Cache
 from praxis.llm import providers
+from praxis.llm.budget import BudgetTracker
 from praxis.observability.metrics import (
     LLM_LATENCY,
     metrics,
@@ -63,6 +64,7 @@ _CHARS_PER_TOKEN = 4
 
 def _estimate_tokens(prompt: str) -> int:
     return max(1, len(prompt) // _CHARS_PER_TOKEN)
+
 
 # Verified-available Claude model ids as of this phase. Do not invent
 # other model name strings - these are the only ones in use.
@@ -238,9 +240,7 @@ class LLMCatalogue:
         # of this module actually requires.
         self.real_api_calls += 1
         with metrics.time(LLM_LATENCY, {"model": model, "purpose": purpose}):
-            completion = await providers.complete(
-                model, prompt, max_tokens=max_tokens, **kwargs
-            )
+            completion = await providers.complete(model, prompt, max_tokens=max_tokens, **kwargs)
         text = completion.text
 
         # Phase 17: real token and cost accounting, read off the

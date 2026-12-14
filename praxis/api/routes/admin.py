@@ -12,6 +12,7 @@ isolation boundary rather than operate inside it.
 The plaintext API key is returned exactly once, in the creation
 response, and never stored or logged (`praxis.security.api_key`).
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -22,8 +23,8 @@ from sqlalchemy import select
 
 from praxis.api.dependencies import get_settings, require
 from praxis.config import Settings
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import ApiKey, AuditLog, Tenant, User
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import ApiKey, AuditLog, Tenant, User
 from praxis.security import provisioning
 from praxis.security.policy import Permission, Role
 from praxis.security.principal import Principal
@@ -48,7 +49,8 @@ class IssueKeyRequest(BaseModel):
     # `None` means "inherit the user's full role permissions"; a list
     # *narrows* them (never widens - see `PolicyEngine`).
     scopes: list[str] | None = None
-    expires_in_days: int | None = None
+    # Bounded: 0 or a negative value would mint a key that is already expired.
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 @router.post("/tenants", status_code=201)
@@ -130,8 +132,10 @@ async def list_users(
     try:
         async with store.session() as session:
             users = (
-                await session.execute(select(User).where(User.tenant_id == principal.tenant_id))
-            ).scalars().all()
+                (await session.execute(select(User).where(User.tenant_id == principal.tenant_id)))
+                .scalars()
+                .all()
+            )
     finally:
         await store.dispose()
     return {

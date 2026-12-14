@@ -3,7 +3,7 @@
 code inside an ephemeral, network-isolated Docker container.
 
 Standalone capability this phase, not yet wired into skill execution -
-the hand-written skills registered this phase (`praxis.agents.skills`)
+the hand-written skills registered this phase (`praxis.skills`)
 run in-process; Phase 6's Capability Factory is what will actually route
 *synthesized* code through this executor before its first run (per spec
 §8/§19/§20 - untrusted, LLM-generated code is exactly what a sandbox
@@ -22,11 +22,13 @@ endpoint (a Docker Desktop npipe, a real remote host, or an
 operator-approved bridge) can be plugged in via config with zero code
 change, exactly like every other external dependency in this codebase.
 """
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import uuid
+from pathlib import Path
 from typing import Any
 
 import docker
@@ -36,27 +38,20 @@ from requests.exceptions import ReadTimeout
 
 from praxis.core.exceptions import SandboxViolationError
 from praxis.core.interfaces import SandboxExecutor, SandboxResult
+from praxis.sandbox.settings import SandboxSettings
 
-# A small, pinned base image - not "python:3.11" or "python:latest",
-# which would silently drift in size/contents across pulls.
-DEFAULT_IMAGE = "python:3.11-slim"
-DEFAULT_MEM_LIMIT = "256m"
-
-# Phase 13 isolation bounds (see `DockerSandboxExecutor`'s docstring for
-# what each one actually prevents).
-#
-# 1.0 = one full CPU core. Generous enough that a legitimate synthesis
-# self-test never times out because of throttling, bounded enough that a
-# runaway loop cannot saturate the host.
-DEFAULT_CPU_LIMIT = 1.0
-# Bounds process creation - this, not the memory cap, is what actually
-# stops a fork bomb. 128 is far above what any single-file stdlib
-# self-test needs and far below what exhausts the host's pid space.
-DEFAULT_PIDS_LIMIT = 128
-# The root filesystem is read-only, so scratch writes need somewhere to
-# go; 64 MiB of tmpfs at /tmp is enough for a test fixture (e.g. a small
-# SQLite database a self-test builds) without becoming usable storage.
-DEFAULT_TMPFS_BYTES = 64 * 1024 * 1024
+# Isolation bounds default to `SandboxSettings` (one source of truth; see
+# `DockerSandboxExecutor`'s docstring for what each one prevents):
+# a small pinned image (never "python:latest", which drifts between pulls);
+# one CPU core, enough that a legitimate self-test is not throttled into a
+# timeout; 128 pids, which is what actually stops a fork bomb (a memory cap
+# alone does not); and a 64 MiB tmpfs at /tmp, since the root is read-only.
+_DEFAULTS = SandboxSettings.model_fields
+DEFAULT_IMAGE: str = _DEFAULTS["image"].default
+DEFAULT_MEM_LIMIT: str = _DEFAULTS["mem_limit"].default
+DEFAULT_CPU_LIMIT: float = _DEFAULTS["cpu_limit"].default
+DEFAULT_PIDS_LIMIT: int = _DEFAULTS["pids_limit"].default
+DEFAULT_TMPFS_BYTES: int = _DEFAULTS["tmpfs_bytes"].default
 
 
 def build_docker_client(docker_host: str | None = None) -> docker.DockerClient:
@@ -144,20 +139,36 @@ class DockerSandboxExecutor(SandboxExecutor):
         self._client = build_docker_client(docker_host)
         self._ensure_image()
 
+    @classmethod
+    def from_settings(cls, settings: SandboxSettings) -> DockerSandboxExecutor:
+        """An executor whose isolation bounds come from `SandboxSettings`."""
+        return cls(
+            docker_host=settings.docker_host,
+            image=settings.image,
+            mem_limit=settings.mem_limit,
+            cpu_limit=settings.cpu_limit,
+            pids_limit=settings.pids_limit,
+            tmpfs_size_bytes=settings.tmpfs_bytes,
+        )
+
     def _ensure_image(self) -> None:
         try:
             self._client.images.get(self._image)
         except ImageNotFound:
             self._client.images.pull(self._image)
 
-    async def run(self, code: str, *, timeout_seconds: int = 30) -> SandboxResult:
+    async def run(
+        self, code: str, *, timeout_seconds: int = 30, scratchpad: Path | None = None
+    ) -> SandboxResult:
         # docker-py is a synchronous/blocking library (it makes plain
         # `requests` calls under the hood) - run it off the event loop
         # thread so a slow/hanging Docker call never blocks the whole
         # asyncio loop this executor is called from.
-        return await asyncio.to_thread(self._run_blocking, code, timeout_seconds)
+        return await asyncio.to_thread(self._run_blocking, code, timeout_seconds, scratchpad)
 
-    def _run_blocking(self, code: str, timeout_seconds: int) -> SandboxResult:
+    def _run_blocking(
+        self, code: str, timeout_seconds: int, scratchpad: Path | None = None
+    ) -> SandboxResult:
         container_name = f"praxis-sandbox-{uuid.uuid4().hex[:12]}"
         container = self._client.containers.run(
             self._image,
@@ -183,7 +194,11 @@ class DockerSandboxExecutor(SandboxExecutor):
             # the CWD would otherwise fail for a reason unrelated to
             # the code under test.
             environment={"HOME": "/tmp", "TMPDIR": "/tmp", "PYTHONDONTWRITEBYTECODE": "1"},
-            working_dir="/tmp",
+            # With a scratchpad, the one writable shared directory is
+            # bind-mounted at /scratch (network stays off, root stays
+            # read-only) and becomes the working directory.
+            volumes=({str(scratchpad): {"bind": "/scratch", "mode": "rw"}} if scratchpad else None),
+            working_dir="/scratch" if scratchpad else "/tmp",
             stdout=True,
             stderr=True,
         )
@@ -262,4 +277,3 @@ def _try_logs(container: Any, *, stdout: bool, stderr: bool) -> str:
         return _decode(container.logs(stdout=stdout, stderr=stderr))
     except DockerException:
         return ""
-

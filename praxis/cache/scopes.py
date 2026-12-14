@@ -32,6 +32,7 @@ strict validity rules"* - so every scope below declares whether
 similarity matching is permitted at all, and the default for an
 unrecognized scope is "no".
 """
+
 from __future__ import annotations
 
 from typing import Final
@@ -69,7 +70,7 @@ migration, not a cache flush.
 
 CONNECTOR_SCHEMA: Final = "connector_schema"
 """Exact-match cache over a connector's introspected schema
-(`praxis.agents.capability_factory`).
+(`praxis.capabilities.synthesis`).
 
 TTL 5 minutes - spec §11's "short TTL". Long enough to skip
 re-introspection across the several syntheses one task triggers
@@ -89,7 +90,7 @@ that fails, or worse, silently reads the wrong column.
 
 TOOL_RESULT: Final = "tool_result"
 """Exact-match cache over one read-only skill invocation
-(`praxis.core.orchestrator`).
+(`praxis.orchestration.orchestrator`).
 
 No TTL, because the cache *instance* is the TTL: a fresh cache is
 created per task and discarded with it, so an entry cannot outlive the
@@ -259,4 +260,3 @@ def require_exact_match(scope: str) -> None:
             f"similarity match; similarity matching is permitted only for "
             f"{sorted(SEMANTIC_MATCH_SCOPES)}"
         )
-

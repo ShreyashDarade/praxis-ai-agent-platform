@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Praxis Code IDE</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e6e6; --muted:#8b93a1; --accent:#5aa9ff; --bad:#ff6b6b; --ok:#5bd17a; }
+  * { box-sizing:border-box } body { margin:0; font:13px/1.45 ui-monospace,Consolas,monospace; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header input, header select, button, textarea, .term input { background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; }
+  button { cursor:pointer } button:hover { border-color:var(--accent) } button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); }
+  main { display:grid; grid-template-columns: 240px 1fr 420px; height: calc(100vh - 47px); }
+  section { border-right:1px solid var(--line); overflow:auto; min-width:0 } h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:10px 12px 6px; }
+  #tree div { padding:2px 12px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis } #tree div:hover { background:#1f2430 }
+  #editor { display:flex; flex-direction:column; height:100% } #editor textarea { flex:1; margin:0 12px 12px; resize:none; white-space:pre; }
+  .bar { display:flex; gap:8px; align-items:center; padding:0 12px 8px } #path { flex:1; color:var(--muted); overflow:hidden; text-overflow:ellipsis }
+  #right { display:grid; grid-template-rows: 1fr auto 170px; height:100% } #chat { overflow:auto; padding:0 12px }
+  .msg { margin:6px 0; white-space:pre-wrap } .you { color:var(--accent) } .tool { color:var(--muted) } .err { color:var(--bad) } .ask { border:1px solid var(--accent); padding:8px; border-radius:6px }
+  .ask button { margin-right:6px } form.send { display:flex; gap:6px; padding:8px 12px; border-top:1px solid var(--line) } form.send input { flex:1 }
+  .term { border-top:1px solid var(--line); display:flex; flex-direction:column } .term pre { flex:1; margin:0; padding:6px 12px; overflow:auto; color:#cfd6e3 } .term input { margin:0 12px 8px }
+  #status { color:var(--muted) } .ok { color:var(--ok) }
+</style></head>
+<body>
+<header>
+  <strong>Praxis Code</strong>
+  <label>cwd <input id="cwd" size="34" placeholder="project folder (blank = server default)"></label>
+  <label>mode <select id="mode"><option>default</option><option>read_only</option><option>accept_edits</option><option>plan</option></select></label>
+  <label>token <input id="token" type="password" size="10" placeholder="optional"></label>
+  <button id="new">New session</button><span id="status">no session</span>
+</header>
+<main>
+  <section><h2>Files</h2><div id="tree" role="tree" aria-label="files"></div></section>
+  <section id="editor"><h2>Editor</h2>
+    <div class="bar"><span id="path">open a file from the tree</span><button id="save" disabled>Save</button></div>
+    <textarea id="code" spellcheck="false" aria-label="file contents"></textarea></section>
+  <section id="right">
+    <div id="chat" aria-live="polite"><h2>Agent</h2></div>
+    <form class="send" id="send"><input id="prompt" placeholder="Ask the agent, or /help" autocomplete="off" aria-label="prompt"><button>Send</button></form>
+    <div class="term"><h2>Terminal <button id="tasks" style="float:right">tasks</button></h2><pre id="out"></pre>
+      <input id="cmd" placeholder="$ shell command (runs with your approval, deny rules apply)" aria-label="shell command"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id); let sid = null, current = null;
+const hdrs = () => ({"Content-Type":"application/json", ...($("token").value ? {"Authorization":"Bearer "+$("token").value} : {})});
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers:hdrs(), body: body ? JSON.stringify(body) : undefined});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.status); return data;
+}
+function line(cls, text) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; $("chat").appendChild(d); $("chat").scrollTop = 1e9; return d; }
+$("new").onclick = async () => {
+  try { const s = await api("POST", "/v1/sessions", {cwd: $("cwd").value || null, mode: $("mode").value});
+        sid = s.id; $("status").innerHTML = '<span class="ok">session ' + sid + '</span> in ' + s.cwd; $("tree").innerHTML = ""; await loadDir(".", $("tree"), 0); }
+  catch (e) { $("status").textContent = "error: " + e.message; }
+};
+async function loadDir(path, into, depth) {
+  const data = await api("GET", `/v1/sessions/${sid}/files?path=${encodeURIComponent(path)}`);
+  for (const e of data.entries) {
+    const row = document.createElement("div"); row.style.paddingLeft = (12 + depth * 14) + "px";
+    row.textContent = (e.dir ? "> " : "  ") + e.name; row.setAttribute("role", "treeitem"); row.tabIndex = 0;
+    const child = path === "." ? e.name : path + "/" + e.name;
+    row.onclick = async () => {
+      if (!e.dir) return openFile(child);
+      if (row.nextSibling && row.nextSibling.dataset.parent === child) { row.nextSibling.remove(); return; }
+      const box = document.createElement("div"); box.dataset.parent = child; row.after(box); await loadDir(child, box, depth + 1);
+    };
+    row.onkeydown = ev => { if (ev.key === "Enter") row.onclick(); };
+    into.appendChild(row);
+  }
+}
+async function openFile(path) {
+  try { const f = await api("GET", `/v1/sessions/${sid}/file?path=${encodeURIComponent(path)}`); current = path; $("path").textContent = path; $("code").value = f.content; $("save").disabled = false; }
+  catch (e) { line("err", "open failed: " + e.message); }
+}
+$("save").onclick = async () => {
+  try { await api("PUT", `/v1/sessions/${sid}/file`, {path: current, content: $("code").value}); line("tool", "saved " + current); }
+  catch (e) { line("err", "save refused: " + e.message); }
+};
+$("send").onsubmit = async ev => {
+  ev.preventDefault(); if (!sid) return line("err", "create a session first");
+  const text = $("prompt").value.trim(); if (!text) return; $("prompt").value = ""; line("you", "> " + text);
+  const r = await fetch(`/v1/sessions/${sid}/messages`, {method:"POST", headers:hdrs(), body: JSON.stringify({text, stream:true})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); return line("err", d.detail || r.status); }
+  const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "", live = null;
+  for (;;) {
+    const {value, done} = await reader.read(); if (done) break; buf += dec.decode(value, {stream:true});
+    let i; while ((i = buf.indexOf("\n\n")) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (!chunk.startsWith("data: ")) continue; const e = JSON.parse(chunk.slice(6)); live = render(e, live); }
+  }
+};
+function render(e, live) {
+  const d = e.data;
+  if (e.kind === "text_delta") { live = live || line("", ""); live.textContent += d.text; return live; }
+  if (e.kind === "tool_start") line("tool", "* " + d.description);
+  else if (e.kind === "tool_result") line(d.is_error ? "err" : "tool", "  " + d.output.split("\n").slice(0, 8).join("\n  "));
+  else if (e.kind === "permission_request") ask(d);
+  else if (e.kind === "command_output") line("tool", d.text);
+  else if (e.kind === "error" || e.kind === "blocked") line("err", d.message || d.reason);
+  else if (e.kind === "mode_changed") line("tool", "[mode: " + d.mode + "]");
+  return e.kind === "assistant_message" || e.kind === "tool_start" ? null : live;
+}
+function ask(d) {
+  const box = line("ask", (d.kind === "plan" ? "Approve this plan?\n" : "Allow " + d.description + "?\n(" + d.reason + ")\n") + (d.kind === "plan" ? d.description + "\n" : ""));
+  for (const [label, allow] of [["Allow", true], ["Deny", false]]) {
+    const b = document.createElement("button"); b.textContent = label;
+    b.onclick = async () => { await api("POST", `/v1/sessions/${sid}/permissions/${d.id}`, {allow}); box.querySelectorAll("button").forEach(x => x.disabled = true); box.append(" -> " + label); };
+    box.appendChild(b);
+  }
+}
+$("cmd").onkeydown = async ev => {
+  if (ev.key !== "Enter" || !sid) return; const command = $("cmd").value; $("cmd").value = ""; $("out").textContent += "$ " + command + "\n";
+  try { const r = await api("POST", `/v1/sessions/${sid}/tools/bash`, {args: {command}, approved: true}); $("out").textContent += r.output + "\n"; }
+  catch (e) { $("out").textContent += "error: " + e.message + "\n"; } $("out").scrollTop = 1e9;
+};
+$("tasks").onclick = async () => { if (!sid) return; const t = await api("GET", `/v1/sessions/${sid}/tasks`); $("out").textContent += (t.tasks.map(x => `${x.id} ${x.status} ${x.command}`).join("\n") || "no background tasks") + "\n"; };
+</script></body></html>

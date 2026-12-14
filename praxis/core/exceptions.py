@@ -4,7 +4,7 @@
 `SynthesisValidationError` (Phase 6): the Capability Factory's bounded
 retry (2 extra attempts, 3 total) feeds the sandbox's own failure
 output back into the next synthesis attempt (see
-`praxis.agents.capability_factory.CapabilityFactory.synthesize`); when
+`praxis.capabilities.synthesis.CapabilityFactory.synthesize`); when
 every attempt is exhausted, this is raised - carrying the final
 attempt's generated code and the sandbox's real error detail - so the
 caller (the Orchestrator) can surface a clear, specific failure rather
@@ -36,6 +36,7 @@ a real call site, not speculatively:
   `awaiting_approval`/`awaiting_clarification` past
   `Settings.approval_timeout_seconds`.
 """
+
 from __future__ import annotations
 
 
@@ -105,9 +106,7 @@ class SandboxViolationError(Exception):
     detected.
     """
 
-    def __init__(
-        self, message: str, *, violation: str, exit_code: int | None, detail: str
-    ) -> None:
+    def __init__(self, message: str, *, violation: str, exit_code: int | None, detail: str) -> None:
         super().__init__(f"{message}: {detail}")
         self.violation = violation
         self.exit_code = exit_code
@@ -153,4 +152,3 @@ class SkillPendingApprovalError(Exception):
         super().__init__(message)
         self.skill_name = skill_name
         self.code_hash = code_hash
-

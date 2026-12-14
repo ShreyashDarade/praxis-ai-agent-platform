@@ -1,17 +1,22 @@
 # praxis/connectors/web/search_provider.py
-"""Pluggable web search backends (spec §2's "Web search: MCP search
-connector (Tavily)" row - "Also drops in via the same interface: Brave,
-SerpAPI, Bing, any MCP search server"). `WebConnector.search` depends
-only on the `SearchProvider` ABC below, never on `TavilySearchProvider`
-directly - swapping providers is writing one new small adapter class,
-never touching `WebConnector`.
+"""Pluggable web search backends. `WebConnector.search` depends only on
+the `SearchProvider` ABC; another engine is one more small adapter.
+
+`TavilySearchProvider` uses Tavily's official SDK (`tavily-python`)
+rather than hand-built HTTP, so request shape, auth and error types are
+owned by the vendor library. SDK errors are re-raised as
+`SearchProviderError`, keeping the vendor's exception types out of the
+callers.
 """
+
 from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
 
-import httpx
+from tavily import AsyncTavilyClient
+
+DEFAULT_TIMEOUT_SECONDS = 15.0
 
 
 @dataclass
@@ -21,48 +26,33 @@ class SearchResultItem:
     content: str
 
 
+class SearchProviderError(RuntimeError):
+    """The search backend refused or failed the query."""
+
+
 class SearchProvider(abc.ABC):
     @abc.abstractmethod
     async def search(self, query: str, max_results: int = 5) -> list[SearchResultItem]: ...
 
 
-_TAVILY_SEARCH_URL = "https://api.tavily.com/search"
-_DEFAULT_TIMEOUT_SECONDS = 15.0
-
-
 class TavilySearchProvider(SearchProvider):
-    """Tavily's search API.
-
-    Request/response shape verified against Tavily's own published API
-    reference (`POST /search`) at development time, not guessed from
-    memory: the request body is JSON `{"api_key": ..., "query": ...,
-    "max_results": ...}`; the response is JSON `{"results": [{"title":
-    ..., "url": ..., "content": ...}, ...], ...}` (Tavily's response
-    also includes other top-level fields such as `answer`/
-    `response_time`, deliberately ignored here - only `results` is
-    consumed). **No live Tavily API key is configured in this
-    environment** - see `WebConnector.search`'s docstring for the
-    "not configured" posture this leads to. The request-shaping and
-    response-parsing logic is therefore proven against a `respx`-mocked,
-    realistic Tavily response, exactly like this codebase's pattern for
-    every other credential-gated connector - a real live-API end-to-end
-    call needs a key this environment doesn't have, and is explicitly
-    not attempted rather than silently skipped without saying so.
-    """
-
-    def __init__(self, api_key: str, *, timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS) -> None:
-        self._api_key = api_key
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        client: AsyncTavilyClient | None = None,
+    ) -> None:
+        self._client = client if client is not None else AsyncTavilyClient(api_key=api_key)
         self._timeout_seconds = timeout_seconds
 
     async def search(self, query: str, max_results: int = 5) -> list[SearchResultItem]:
-        async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
-            response = await client.post(
-                _TAVILY_SEARCH_URL,
-                json={"api_key": self._api_key, "query": query, "max_results": max_results},
+        try:
+            data = await self._client.search(
+                query, max_results=max_results, timeout=self._timeout_seconds
             )
-            response.raise_for_status()
-            data = response.json()
-
+        except Exception as exc:  # noqa: BLE001 - every SDK failure becomes one typed error
+            raise SearchProviderError(f"tavily search failed: {type(exc).__name__}: {exc}") from exc
         return [
             SearchResultItem(
                 title=item.get("title", ""),

@@ -11,6 +11,7 @@ has no reason to import this one back), but is a `FetchError` too so a
 caller can catch `FetchError` for "any guarded-fetch policy refusal"
 uniformly - see the note on `FetchError` below.
 """
+
 from __future__ import annotations
 
 from praxis.connectors.web.ssrf import SSRFRejectedError
@@ -119,7 +120,7 @@ class PriorContextViolationError(PermissionError, FetchError):
 class SearchProviderNotConfiguredError(FetchError):
     """Raised by `WebConnector.search()` when no search provider is
     configured (e.g. no `PRAXIS_TAVILY_API_KEY` set) - the same posture
-    as `praxis.agents.skill.SkillConfigurationError` for
+    as `praxis.capabilities.skill.SkillConfigurationError` for
     `post_slack_message` when Slack is unconfigured: a clear, typed
     failure, never a silent empty-results no-op that looks like a
     genuine "no results found" (spec §12 distinguishes that as

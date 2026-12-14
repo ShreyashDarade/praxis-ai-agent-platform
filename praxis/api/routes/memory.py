@@ -23,6 +23,7 @@ does delete every version - it is the right-to-be-forgotten path, not
 a correction, and leaving a tombstone holding the value would defeat
 the point of asking.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -31,8 +32,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from praxis.api.dependencies import get_settings, require
 from praxis.config import Settings
-from praxis.memory.db import PostgresStore
 from praxis.memory.memory_types import MemoryKind, MemoryScope, MemoryStore
+from praxis.persistence.db import PostgresStore
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -68,8 +69,7 @@ async def recall_memories(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"unknown memory kind '{kind}'; valid kinds are "
-                    f"{[k.value for k in MemoryKind]}"
+                    f"unknown memory kind '{kind}'; valid kinds are {[k.value for k in MemoryKind]}"
                 ),
             ) from exc
 
@@ -106,8 +106,7 @@ async def memory_history(
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown memory kind '{kind}'; valid kinds are "
-            f"{[k.value for k in MemoryKind]}",
+            detail=f"unknown memory kind '{kind}'; valid kinds are {[k.value for k in MemoryKind]}",
         ) from exc
 
     store = PostgresStore(settings)
@@ -145,8 +144,7 @@ async def forget_memory(
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown memory kind '{kind}'; valid kinds are "
-            f"{[k.value for k in MemoryKind]}",
+            detail=f"unknown memory kind '{kind}'; valid kinds are {[k.value for k in MemoryKind]}",
         ) from exc
 
     store = PostgresStore(settings)

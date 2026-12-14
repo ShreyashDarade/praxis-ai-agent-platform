@@ -11,6 +11,7 @@ Tenant-scoped throughout, with the same 404-not-403 rule the task
 routes use: reporting 403 for another tenant's dashboard would
 confirm it exists.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -30,8 +31,8 @@ from praxis.analytics.visualize import PlotlyVisualizer
 from praxis.api.dependencies import authorize_resource_or_404, get_settings, require
 from praxis.config import Settings
 from praxis.connectors.bootstrap import build_registry
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import DashboardRecord
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import DashboardRecord
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -42,7 +43,8 @@ class SaveDashboardRequest(BaseModel):
     """A whole dashboard spec, as the declarative document it is."""
 
     spec: dict[str, Any] = Field(description="A DashboardSpec document")
-    refresh_interval_seconds: int | None = None
+    # A refresh period: at least one minute, at most one day; None = no schedule.
+    refresh_interval_seconds: int | None = Field(default=None, ge=60, le=86_400)
 
 
 def _validate(spec: DashboardSpec) -> None:
@@ -103,12 +105,16 @@ async def list_dashboards(
     try:
         async with store.session() as session:
             rows = (
-                await session.execute(
-                    select(DashboardRecord)
-                    .where(DashboardRecord.tenant_id == principal.tenant_id)
-                    .order_by(DashboardRecord.updated_at.desc())
+                (
+                    await session.execute(
+                        select(DashboardRecord)
+                        .where(DashboardRecord.tenant_id == principal.tenant_id)
+                        .order_by(DashboardRecord.updated_at.desc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
     finally:
         await store.dispose()
 
@@ -172,9 +178,7 @@ async def update_dashboard(
             )
 
             try:
-                spec = DashboardSpec.from_dict(
-                    {**body.spec, "tenant_id": principal.tenant_id}
-                )
+                spec = DashboardSpec.from_dict({**body.spec, "tenant_id": principal.tenant_id})
             except (KeyError, TypeError, ValueError) as exc:
                 raise HTTPException(
                     status_code=400, detail=f"malformed dashboard spec: {exc}"

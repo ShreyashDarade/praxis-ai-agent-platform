@@ -31,13 +31,14 @@ exercise the malformed-JSON-response error path directly, against a
 hand-written bad string, without needing to provoke a real bad model
 response.
 """
+
 from __future__ import annotations
 
 import json
 import re
 from typing import Any
 
-from praxis.agents.skill import Skill
+from praxis.capabilities.skill import Skill
 from praxis.core.execution_graph import PlanStep
 from praxis.core.interfaces import Connector
 from praxis.llm.catalogue import LLMCatalogue
@@ -155,7 +156,7 @@ class Planner:
             # back, which made episodic memory write-only.
             prior_episodes=prior_episodes,
             # The evidence ledger's verdicts on every step tried so
-            # far (`praxis.core.harness.Ledger.refuted_summary`).
+            # far (`praxis.orchestration.harness.Ledger.refuted_summary`).
             # Structured where `prior_failures` is prose: which steps
             # are dead ends, which worked, which were never reached.
             refuted_claims=refuted_claims,
@@ -175,4 +176,3 @@ class Planner:
 
 def _format_params(params: dict[str, str]) -> str:
     return ", ".join(f"{name} ({description})" for name, description in params.items())
-

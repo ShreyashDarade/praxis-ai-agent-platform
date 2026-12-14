@@ -10,14 +10,15 @@ Every lookup reads the `api_keys` row fresh (no cache): revocation and
 expiry must take effect on the very next request, which is precisely
 what a credential-revocation control is for.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import ApiKey, Tenant, User
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import ApiKey, Tenant, User
 from praxis.security.api_key import hash_api_key, looks_like_api_key
 from praxis.security.principal import Principal
 
@@ -87,9 +88,7 @@ async def authenticate_api_key(store: PostgresStore, plaintext: str | None) -> P
         )
 
 
-def extract_credential(
-    api_key_header: str | None, authorization_header: str | None
-) -> str | None:
+def extract_credential(api_key_header: str | None, authorization_header: str | None) -> str | None:
     """Pulls the raw key out of either supported header.
 
     `X-API-Key: <key>` is the primary form; `Authorization: Bearer <key>`

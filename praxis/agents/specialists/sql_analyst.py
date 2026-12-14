@@ -24,11 +24,12 @@ The agent reports the exact SQL it ran as evidence. A number on a
 dashboard whose query nobody can see is not auditable, and the
 dashboard's provenance record is built from this.
 """
+
 from __future__ import annotations
 
-from praxis.agents.budget import Budget
 from praxis.agents.contract import SpecialistResult
 from praxis.agents.subagent import AgentContext, AgentManifest, SubAgent, register_agent
+from praxis.llm.budget import Budget
 from praxis.safety.sql_guard import QueryCostLimits, SqlGuard, UnsafeQueryError
 
 # SQLAlchemy dialect name -> sqlglot dialect name, mirroring
@@ -80,9 +81,7 @@ class SqlAnalystAgent(SubAgent):
             QueryCostLimits(
                 max_rows=int(inputs.get("max_rows", 10_000)),
                 allowed_tables=(
-                    frozenset(inputs["allowed_tables"])
-                    if inputs.get("allowed_tables")
-                    else None
+                    frozenset(inputs["allowed_tables"]) if inputs.get("allowed_tables") else None
                 ),
             )
         )

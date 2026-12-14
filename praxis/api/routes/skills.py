@@ -32,6 +32,7 @@ permitted tools run with which arguments, so it is catalogued as
 `pending_approval` under the same `require_skill_approval` setting and
 is not callable until someone with `skill:approve` publishes it.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -40,18 +41,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from praxis.agents.manifest import ManifestError
-from praxis.agents.procedure import ProcedureError
-from praxis.agents.procedure_registry import (
+from praxis.api.dependencies import get_settings, require
+from praxis.capabilities.manifest import ManifestError
+from praxis.capabilities.procedure import ProcedureError
+from praxis.capabilities.procedure_registry import (
     activate_procedure,
     describe_loaded,
     register_procedure,
 )
-from praxis.agents.publication import SkillPublisher, SkillStatus
-from praxis.api.dependencies import get_settings, require
+from praxis.capabilities.publication import SkillPublisher, SkillStatus
 from praxis.config import Settings
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import SkillRecord
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import SkillRecord
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -201,7 +202,13 @@ async def approve_skill(
         except PermissionError:
             raise
         except Exception as exc:  # noqa: BLE001 - PublicationError and friends
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            reason = getattr(exc, "reason", "")
+            status = (
+                404 if reason == "not_found"
+                else 409 if reason in ("wrong_status", "code_hash_mismatch")
+                else 400
+            )
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
 
         # A procedure's "code" is its markdown, which lives in the file
         # it came from. Re-compiling and registering here is what makes

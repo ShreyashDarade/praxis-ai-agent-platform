@@ -35,6 +35,7 @@ detection stops a loop repeating itself, and a `BudgetTracker` caps
 spend - a loop that cannot terminate by construction needs all three,
 and the response reports which one stopped it.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -42,16 +43,17 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from praxis.agents.budget import Budget, BudgetTracker
 from praxis.agents.contract import TaskContract
-from praxis.agents.loop import AgentLoop
+from praxis.agents.investigator import AgentLoop
 from praxis.agents.policy import ModelPolicy
-from praxis.agents.skill_registry import all_skills, discover_skills
 from praxis.agents.subagent import all_agents, all_manifests, discover_agents
 from praxis.api.dependencies import require
+from praxis.capabilities.registry import all_skills
+from praxis.llm.budget import Budget, BudgetTracker
 from praxis.llm.catalogue import LLMCatalogue
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
+from praxis.skills import discover_skills
 
 router = APIRouter(prefix="/investigations", tags=["investigations"])
 
@@ -72,9 +74,7 @@ class InvestigationRequest(BaseModel):
         default_factory=dict,
         description="Starting facts the loop should work from, e.g. an attachment id",
     )
-    max_iterations: int = Field(
-        default=_DEFAULT_MAX_ITERATIONS, ge=1, le=_MAX_ALLOWED_ITERATIONS
-    )
+    max_iterations: int = Field(default=_DEFAULT_MAX_ITERATIONS, ge=1, le=_MAX_ALLOWED_ITERATIONS)
     max_llm_calls: int | None = Field(
         default=None, ge=1, description="Spend ceiling for the whole investigation"
     )

@@ -1,51 +1,106 @@
 # praxis/connectors/web/extract.py
-"""Extracts plain text from guarded-fetched web content, by content
-type (spec §6.1/§5's "extract" step of guarded-fetch -> extract ->
-distill).
+"""Fetched bytes -> text and links, using established scraping frameworks.
 
-Reuses Phase 3's own per-format extractors
-(`praxis.ingestion.parsers.document_parser.DocumentParser`) rather than
-reimplementing HTML/PDF parsing a second time. `DocumentParser._extract_html`/
-`_extract_pdf` are already pure, synchronous, dependency-free static
-methods - `DocumentParser.parse()` is the only thing that wraps them in
-`asyncio.to_thread` for its own async `Parser` interface, so calling the
-static methods directly here needs no such wrapping of its own. This is
-a deliberate, judgment-call reuse across `praxis.connectors` ->
-`praxis.ingestion.parsers` (a one-directional dependency - nothing in
-`praxis.ingestion` imports `praxis.connectors`, so this introduces no
-import cycle) rather than duplicating two already-working parsers, or
-inventing an awkward shared base module purely to avoid one cross-
-package import.
+- **Main-content extraction: trafilatura.** A web page is mostly
+  navigation, footers, cookie banners and sidebars. trafilatura isolates
+  the article body (with tables, as markdown) so the distillation step
+  sees content, not chrome. A page trafilatura cannot find a body in
+  (a bare link list, a tiny stub) falls back to plain BeautifulSoup text,
+  so extraction never returns less than the page holds.
+- **Link discovery: courlan** (trafilatura's URL library). It resolves
+  relative links, drops fragments, tracking parameters (`utm_*`) and
+  non-web schemes, and normalises URLs so one page is not crawled twice
+  under two spellings.
+- **PDF:** the ingestion pipeline's pypdfium2 extractor.
 
-`extract_text` is deliberately synchronous (not `async def`): both
-reused extractors are fast, pure-Python, CPU-only, no-I/O calls -
-nothing to `await`. A caller wanting this off the event-loop thread (the
-discipline `DocumentParser.parse` applies for its own, potentially
-larger, ingestion-pipeline documents) can wrap this call in
-`asyncio.to_thread` itself.
+Every function here is synchronous and CPU-only; callers run them off the
+event loop with `asyncio.to_thread`.
 """
+
 from __future__ import annotations
+
+from functools import lru_cache
+from urllib.parse import urldefrag, urlsplit
+
+import courlan
+import trafilatura
+from bs4 import BeautifulSoup
+from trafilatura.settings import use_config
+from trafilatura.utils import decode_file
 
 from praxis.ingestion.parsers.document_parser import DocumentParser
 
+_HTML_TYPES = ("text/html", "application/xhtml+xml")
 
-def extract_text(content: bytes, content_type: str) -> str:
-    """Extracts plain text from `content`, dispatching on `content_type`.
 
-    Raises `ValueError` for a content type this function doesn't
-    understand - reachable only if a caller bypasses
-    `guarded_fetch.fetch`'s own content-type allow-list (which every
-    real call site in this subpackage goes through first), so failing
-    loudly here is a defensive backstop, not the primary enforcement
-    point.
+@lru_cache(maxsize=1)
+def _trafilatura_config():
+    config = use_config()
+    # trafilatura's default timeout uses SIGALRM, which only works on the
+    # main thread of a POSIX process. Extraction runs in a worker thread
+    # here, and the caller already bounds the work (byte cap, wall clock).
+    config.set("DEFAULT", "EXTRACTION_TIMEOUT", "0")
+    return config
+
+
+def _base_type(content_type: str) -> str:
+    return content_type.split(";")[0].strip().lower()
+
+
+def extract_text(content: bytes, content_type: str, *, url: str | None = None) -> str:
+    """Readable text of `content`, chosen by `content_type`.
+
+    Raises `ValueError` for a type it does not understand; `guarded_fetch`
+    already refuses those, so this is a backstop.
     """
-    base_type = content_type.split(";")[0].strip().lower()
-
+    base_type = _base_type(content_type)
     if base_type == "application/pdf":
         return DocumentParser._extract_pdf(content)
-    if base_type in ("text/html", "application/xhtml+xml"):
-        return DocumentParser._extract_html(content)
+    if base_type in _HTML_TYPES:
+        return _extract_html_main_content(content, url=url)
     if base_type.startswith("text/"):
         return content.decode("utf-8", errors="replace")
-
     raise ValueError(f"extract_text cannot handle content type '{content_type}'")
+
+
+def _extract_html_main_content(content: bytes, *, url: str | None) -> str:
+    extracted = trafilatura.extract(
+        content,
+        url=url,
+        output_format="markdown",
+        include_tables=True,
+        include_comments=False,
+        favor_recall=True,
+        config=_trafilatura_config(),
+    )
+    if extracted and extracted.strip():
+        return extracted
+    return BeautifulSoup(content, "html.parser").get_text(separator="\n", strip=True)
+
+
+def extract_links(content: bytes, content_type: str, base_url: str) -> list[str]:
+    """Same-host, normalised, de-duplicated http(s) links found in `content`.
+
+    "Same host" is the exact `host:port` of `base_url`, not just the same
+    registered domain, so a crawl never wanders onto a sibling subdomain.
+    A page that is not HTML, or cannot be parsed, has no links.
+    """
+    if _base_type(content_type) not in _HTML_TYPES:
+        return []
+    try:
+        html = decode_file(content)
+        candidates = courlan.extract_links(
+            html, url=base_url, external_bool=False, with_nav=True, strict=False
+        )
+    except Exception:  # noqa: BLE001 - a malformed page yields no links, never a crawl crash
+        return []
+    host = urlsplit(base_url).netloc
+    links: list[str] = []
+    for candidate in candidates:
+        # normalize_url drops tracking parameters (utm_*) and sorts the
+        # query; the fragment never names a different page.
+        link = urldefrag(courlan.normalize_url(candidate)).url
+        parsed = urlsplit(link)
+        if parsed.scheme in ("http", "https") and parsed.netloc == host and link not in links:
+            links.append(link)
+    return links

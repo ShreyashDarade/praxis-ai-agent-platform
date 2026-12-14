@@ -40,7 +40,9 @@ error, re-plans, and tries a genuinely different approach.
 
 ## Running it
 
-Requires Python 3.11, Docker, and a POSIX-ish shell.
+Requires Python 3.11, Docker, and a POSIX-ish shell. Schema migrations use
+[Liquibase](https://docs.liquibase.com) (a JVM CLI): install it, or skip it and
+use `docker compose run --rm migrate` in step 4.
 
 ### 1. Start the infrastructure
 
@@ -65,7 +67,9 @@ export ANTHROPIC_API_KEY="sk-ant-..."      # or OPENAI_API_KEY, see Model provid
 ### 4. Create the schema
 
 ```bash
-python -m praxis.cli init                  # validates config, applies migrations, checks connectivity
+python -m praxis.cli init                  # validates config, applies migrations (Liquibase), checks connectivity
+# no local Liquibase? apply the schema in a container instead, then run init for the rest:
+#   docker compose run --rm migrate
 ```
 
 ### 5. Create a tenant, a user, and an API key
@@ -314,6 +318,35 @@ Praxis writes the code, runs its self-test in a hardened container, and
 records it as `pending_approval`. The task refuses to run it. Approve
 it via `POST /skills/{name}/approve`, then re-run the intent.
 
+### Skills, the scratchpad and running code in a container
+
+A **skill** is one unit of work the planner can choose. There are three ways
+to add one, from least to most powerful:
+
+| You want | Do this | Needs approval |
+|---|---|---|
+| Compose tools that already exist | Add a `SKILL.md` (see "Adding a capability as markdown") | per its `risk` |
+| A new built-in tool | Add one file under `praxis/skills/` that calls `register_skill(...)` | per its `risk` |
+| Something no tool covers | Let `run_in_sandbox` run a script in a container | **always** (`mutating`) |
+
+`run_in_sandbox` is off by default (it needs Docker and runs code). Turn it
+on with `PRAXIS_SANDBOX_SKILL_ENABLED=true`. A step then looks like:
+
+```json
+{"skill": "run_in_sandbox",
+ "code": "import csv; rows=list(csv.reader(open('in.csv'))); open('out.txt','w').write(str(len(rows)))",
+ "files": {"in.csv": "a,b\n1,2\n3,4\n"}}
+```
+
+Each task gets a **scratchpad**, a private working folder at
+`$PRAXIS_SCRATCHPAD_ROOT/<tenant>/<task>/` (default `./data/scratchpad`). The
+files you pass are written there, the container sees the folder as
+`/scratch` (read-write, and the working directory), and the files the code
+leaves behind come back in the step's output. The container has no network,
+a read-only root, dropped capabilities and CPU, memory and process limits;
+the scratchpad refuses path traversal and symlink tricks and caps file and
+total size. Nothing runs until a person approves the exact code.
+
 ### Querying a connector directly
 
 ```bash
@@ -420,5 +453,5 @@ Defaults need no managed service: in-process cache, filesystem blobs.
 | `praxis/analytics/` | Dashboard spec, validation, rendering, refresh |
 | `praxis/semantic/` | Metrics, dimensions, joins, grain validation |
 | `praxis/llm/` | Provider routing, catalogue, prompts |
-| `praxis/migrations/` | Alembic revisions, shipped as package data |
+| `praxis/migrations/` | Liquibase: `runner.py` plus `changelog/` (`db.changelog-master.yaml`, `changes/NNNN-name.sql`), shipped as package data |
 

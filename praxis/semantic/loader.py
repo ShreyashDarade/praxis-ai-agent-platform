@@ -20,6 +20,7 @@ This module is that one boundary, in one place. Two properties matter:
   required argument rather than an optional one, because a layer built
   without it is a layer that can answer another tenant's question.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -70,8 +71,7 @@ def _metric_type(raw: Any, *, what: str) -> MetricType:
         return MetricType(str(raw).lower())
     except ValueError:
         raise SemanticLayerError(
-            f"{what}: unknown metric type '{raw}'; valid types are "
-            f"{[t.value for t in MetricType]}"
+            f"{what}: unknown metric type '{raw}'; valid types are {[t.value for t in MetricType]}"
         ) from None
 
 
@@ -213,4 +213,3 @@ def layer_to_dict(layer: SemanticLayer) -> dict[str, Any]:
         "joins": [j.to_dict() for j in layer.joins()],
         "glossary": [t.to_dict() for t in layer.glossary()],
     }
-

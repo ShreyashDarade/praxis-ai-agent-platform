@@ -21,13 +21,14 @@ enforcement and the SQL guard's row bounds both still apply. Sample
 rows are capped hard: a profile that pulls a million rows to "see the
 data" would be its own incident.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-from praxis.agents.budget import Budget
 from praxis.agents.contract import SpecialistResult
 from praxis.agents.subagent import AgentContext, AgentManifest, SubAgent, register_agent
+from praxis.llm.budget import Budget
 
 # A profile needs shape, not volume. Ten rows shows nulls, formats,
 # and cardinality hints; a thousand shows the same thing at a hundred
@@ -38,19 +39,37 @@ _SAMPLE_ROW_LIMIT = 10
 # and reported as such - the agent says which columns it *believes*
 # are temporal rather than asserting it.
 _TIME_HINTS = (
-    "date", "time", "created", "updated", "occurred", "timestamp", "day", "week", "month",
+    "date",
+    "time",
+    "created",
+    "updated",
+    "occurred",
+    "timestamp",
+    "day",
+    "week",
+    "month",
 )
 
 # Types that can be aggregated numerically.
 _MEASURE_TYPES = (
-    "int", "numeric", "decimal", "float", "double", "real", "money", "bigint", "smallint",
+    "int",
+    "numeric",
+    "decimal",
+    "float",
+    "double",
+    "real",
+    "money",
+    "bigint",
+    "smallint",
 )
 
 
 def _looks_temporal(name: str, type_name: str) -> bool:
     lowered = name.lower()
-    return "date" in type_name.lower() or "time" in type_name.lower() or any(
-        hint in lowered for hint in _TIME_HINTS
+    return (
+        "date" in type_name.lower()
+        or "time" in type_name.lower()
+        or any(hint in lowered for hint in _TIME_HINTS)
     )
 
 
@@ -153,9 +172,7 @@ class SchemaAnalystAgent(SubAgent):
             except Exception as exc:  # noqa: BLE001
                 limitations.append(f"could not sample '{sample_of}': {exc}")
 
-        evidence.append(
-            {"kind": "schema", "connector": connector.name, "table_count": len(tables)}
-        )
+        evidence.append({"kind": "schema", "connector": connector.name, "table_count": len(tables)})
 
         return SpecialistResult(
             task_id=context.contract.task_id,

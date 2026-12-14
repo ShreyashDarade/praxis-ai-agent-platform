@@ -16,6 +16,7 @@ the original plan. `"$<index>"` alone (no `.<output_key>`) resolves to
 that step's whole result. Any other string (or non-string value) passes
 through unchanged - only this exact `"$"`-prefixed shape is special.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -116,7 +117,7 @@ async def run_graph(steps: list[PlanStep], executor: StepExecutor) -> dict[int, 
 
     This is the simple "run everything, no pausing" path - used by
     tests and any caller with no approval/clarification concerns.
-    `praxis.core.orchestrator.Orchestrator` does NOT use this: it needs
+    `praxis.orchestration.orchestrator.Orchestrator` does NOT use this: it needs
     to stop mid-graph (on a mutating skill awaiting approval, or a
     failure) and resume later from persisted state, so it drives
     `compute_levels`/`resolve_args` itself instead.

@@ -23,6 +23,7 @@ Tenant- and user-scoped throughout. A conversation is private to its
 creator: two users in one tenant do not see each other's threads, and
 "not yours" and "does not exist" are the same 404 for the usual reason.
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -30,10 +31,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from praxis.agents.conversation import ConversationNotFoundError
+from praxis.agents.conversation import ConversationNotFoundError, ConversationService
+from praxis.api import container
 from praxis.api.dependencies import get_settings, require
+from praxis.capabilities.execution_mode import ExecutionMode
 from praxis.config import Settings
-from praxis.core.execution_mode import ExecutionMode
 from praxis.security.policy import Permission
 from praxis.security.principal import Principal
 
@@ -59,16 +61,9 @@ class SendMessageRequest(BaseModel):
     )
 
 
-def _service():
-    """Built per request from the shared singletons.
-
-    Imported inside the function for the same reason the other route
-    modules do it: `main` imports this module to mount the router, so a
-    module-level import would be a genuine cycle.
-    """
-    from praxis.api import main
-
-    return main.get_conversation_service()
+def _service() -> ConversationService:
+    """The shared conversation service (built once per process by the container)."""
+    return container.get_conversation_service()
 
 
 def _serialize_message(message: Any) -> dict[str, Any]:
@@ -158,4 +153,3 @@ async def send_message(
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return started.to_dict()
-

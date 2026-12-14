@@ -18,14 +18,15 @@ committed independently of whatever transaction the caller is in - a
 denied action whose surrounding transaction rolls back still leaves its
 audit row behind, which is the entire point.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
 import structlog
 
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import AuditLog
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import AuditLog
 from praxis.security.policy import PolicyDecision
 from praxis.security.principal import Principal
 from praxis.security.redaction import redact
@@ -97,4 +98,3 @@ class AuditLogger:
             detail=detail,
             correlation_id=correlation_id,
         )
-

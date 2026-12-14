@@ -31,6 +31,7 @@ rows do not arrive already shaped as. Those live behind the same
 stays a single validate-then-build path rather than growing a branch
 per chart family.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -261,9 +262,7 @@ def _in_first_appearance_order(values: pd.Series) -> pd.Categorical:
 
 
 def _heatmap_figure(grid: pd.DataFrame) -> go.Figure:
-    return go.Figure(
-        go.Heatmap(z=grid.to_numpy(), x=grid.columns.tolist(), y=grid.index.tolist())
-    )
+    return go.Figure(go.Heatmap(z=grid.to_numpy(), x=grid.columns.tolist(), y=grid.index.tolist()))
 
 
 def _build_heatmap(frame: pd.DataFrame, columns: dict[str, str]) -> go.Figure:
@@ -306,15 +305,9 @@ def _build_cohort(frame: pd.DataFrame, columns: dict[str, str]) -> go.Figure:
 _CHART_SPECS: dict[str, _ChartSpec] = {
     "kpi_card": _ChartSpec(_build_kpi_card, required=("value",), optional=("label", "delta")),
     "table": _ChartSpec(_build_table),
-    "line": _ChartSpec(
-        _express(px.line), required=("x", "y"), optional=("color",), multi=("y",)
-    ),
-    "bar": _ChartSpec(
-        _express(px.bar), required=("x", "y"), optional=("color",), multi=("y",)
-    ),
-    "area": _ChartSpec(
-        _express(px.area), required=("x", "y"), optional=("color",), multi=("y",)
-    ),
+    "line": _ChartSpec(_express(px.line), required=("x", "y"), optional=("color",), multi=("y",)),
+    "bar": _ChartSpec(_express(px.bar), required=("x", "y"), optional=("color",), multi=("y",)),
+    "area": _ChartSpec(_express(px.area), required=("x", "y"), optional=("color",), multi=("y",)),
     "pie": _ChartSpec(_express(px.pie), required=("names", "values"), optional=("color",)),
     "donut": _ChartSpec(
         _express(px.pie, hole=_DONUT_HOLE), required=("names", "values"), optional=("color",)
@@ -339,6 +332,7 @@ _CHART_SPECS: dict[str, _ChartSpec] = {
     ),
     "sankey": _ChartSpec(_build_sankey, required=("source", "target", "value")),
 }
+
 
 def register_chart_type(
     name: str,
@@ -485,9 +479,7 @@ class PlotlyVisualizer(Visualizer):
 
         frame = pd.DataFrame(data)
         columns: dict[str, Any] = {
-            role: encoding[role]
-            for role in (*spec.required, *spec.optional)
-            if role in encoding
+            role: encoding[role] for role in (*spec.required, *spec.optional) if role in encoding
         }
 
         # A role may name one column or, where the chart type allows it,
@@ -509,9 +501,7 @@ class PlotlyVisualizer(Visualizer):
                     )
                 if not names:
                     raise ValueError(f"role {role!r} was given an empty list of columns")
-            missing_columns.extend(
-                name for name in names if name not in frame.columns
-            )
+            missing_columns.extend(name for name in names if name not in frame.columns)
         if missing_columns:
             raise ValueError(
                 f"encoding references column(s) not present in data: {missing_columns}"
@@ -525,4 +515,3 @@ class PlotlyVisualizer(Visualizer):
 
         png_bytes = figure.to_image(format="png")
         return ChartArtifact(content=png_bytes, mime_type="image/png")
-

@@ -34,6 +34,7 @@ Each piece the prompt names:
 - **Export artifacts** - `to_dict`/`from_dict` round-trip losslessly,
   which is what makes a dashboard storable, diffable, and re-renderable.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -236,9 +237,7 @@ class DashboardSpec:
             owner=payload.get("owner", ""),
             filters=[FilterSpec.from_dict(f) for f in payload.get("filters") or []],
             panels=[PanelSpec.from_dict(p) for p in payload.get("panels") or []],
-            created_at=(
-                datetime.fromisoformat(created) if created else datetime.now(UTC)
-            ),
+            created_at=(datetime.fromisoformat(created) if created else datetime.now(UTC)),
         )
 
 
@@ -282,9 +281,7 @@ def validate_dashboard_spec(
             )
         else:
             missing = [
-                role
-                for role in roles.get(panel.chart_type, ())
-                if role not in panel.encoding
+                role for role in roles.get(panel.chart_type, ()) if role not in panel.encoding
             ]
             if missing:
                 problems.append(
@@ -299,9 +296,7 @@ def validate_dashboard_spec(
             )
 
         if panel.refresh is RefreshMode.SCHEDULED and not panel.refresh_interval_seconds:
-            problems.append(
-                f"panel '{panel.title}' declares scheduled refresh but no interval"
-            )
+            problems.append(f"panel '{panel.title}' declares scheduled refresh but no interval")
 
         unsupported_fallbacks = [
             fallback
@@ -356,4 +351,3 @@ def negotiate(panel: PanelSpec, renderer_supports: set[str]) -> str:
         ),
         problems=[f"no renderable chart type for panel '{panel.panel_id}'"],
     )
-

@@ -1,20 +1,19 @@
 """Operator commands, including `praxis init` (spec §19)."""
+
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import typer
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
 
 from praxis.config import Settings
 from praxis.connectors.bootstrap import build_registry
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import DEFAULT_TENANT_ID
+from praxis.migrations import runner as migration_runner
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import DEFAULT_TENANT_ID
 from praxis.security.policy import Role
 from praxis.security.provisioning import (
     create_tenant,
@@ -43,29 +42,15 @@ async def _validate_config(settings: Settings) -> str:
     return "config OK (database_url configured)"
 
 
-def _alembic_config() -> AlembicConfig:
-    # Bare Config (no alembic.ini) so this works regardless of cwd; the
-    # connection itself is resolved by the migration env's own
-    # Settings().database_url, never hardcoded here.
-    #
-    # Resolved INSIDE the package, not beside it. As a sibling of
-    # `praxis/` this worked only from a source checkout: an installed
-    # wheel puts `praxis/` in site-packages with no repo around it, and
-    # `praxis.cli init` would have pointed at a directory that does not
-    # exist there. Shipping the revisions as package data makes schema
-    # management work wherever the package does.
-    config = AlembicConfig()
-    config.set_main_option(
-        "script_location", str(Path(__file__).resolve().parent / "migrations")
-    )
-    return config
-
-
 async def _apply_schema(settings: Settings) -> str:
-    # alembic.command.upgrade is synchronous; run it off the event loop
-    # thread so this async step doesn't block it.
-    await asyncio.to_thread(alembic_command.upgrade, _alembic_config(), "head")
-    return "schema applied (alembic upgrade head)"
+    # Liquibase is a subprocess; run it off the event loop thread so this
+    # async step doesn't block it. The changelog ships inside the package
+    # (praxis/migrations/changelog/), so this works from an installed wheel as well
+    # as a source checkout.
+    await asyncio.to_thread(
+        migration_runner.update, settings.database_url, binary=settings.liquibase_bin
+    )
+    return "schema applied (liquibase update)"
 
 
 async def _check_database(settings: Settings) -> str:
@@ -254,6 +239,73 @@ def key_revoke(key_id: str) -> None:
         raise typer.Exit(code=1) from exc
 
 
+@app.command()
+def worker(
+    concurrency: int = typer.Option(0, help="Tasks run at once; 0 uses PRAXIS_WORKER_CONCURRENCY"),
+) -> None:
+    """Runs queued tasks (needs PRAXIS_EXECUTION_MODE=queued on the API).
+
+    Run any number of these. Queue mechanics are PgQueuer's: each job is
+    claimed by one worker, heartbeated while it runs, and re-picked by a
+    survivor if its worker stops heartbeating.
+    """
+    import signal
+
+    from praxis.orchestration.task_queue import asyncpg_dsn
+    from praxis.orchestration.worker import Worker
+
+    settings = Settings()
+
+    async def _run() -> None:
+        # Imported here: `praxis.api.main` builds the orchestrator, connectors
+        # and skills at import time, which `init` and the admin commands do
+        # not need.
+
+        from praxis.api import container
+
+        orchestrator = container.get_orchestrator()
+        store = PostgresStore(settings)
+        runner = Worker(
+            store,
+            lambda task_id, principal: orchestrator.drive_task(task_id, principal=principal),
+            dsn=asyncpg_dsn(settings.database_url),
+            max_attempts=settings.queue_max_attempts,
+            concurrency=concurrency or settings.worker_concurrency,
+            heartbeat_timeout_seconds=settings.queue_lease_seconds,
+            poll_interval_seconds=settings.queue_poll_interval_seconds,
+            retry_base_seconds=settings.queue_retry_base_seconds,
+        )
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except NotImplementedError:  # Windows event loops lack this
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
+        typer.echo(f"worker started (concurrency={runner.concurrency})")
+        try:
+            await runner.run(stop)
+        finally:
+            await store.dispose()
+
+    asyncio.run(_run())
+
+
+@app.command(
+    "code",
+    context_settings={
+        "allow_extra_args": True,
+        "ignore_unknown_options": True,
+        "help_option_names": [],
+    },
+)
+def code(ctx: typer.Context) -> None:
+    """The interactive engineering runtime: `praxis code`, `praxis code -p "..."`,
+    `praxis code serve`, `praxis code --help`. See praxis/runtime/README.md."""
+    from praxis.runtime.cli.main import main as runtime_main
+
+    runtime_main(list(ctx.args))
+
+
 if __name__ == "__main__":
     app()
-

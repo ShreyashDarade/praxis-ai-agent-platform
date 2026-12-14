@@ -28,6 +28,7 @@ GraphQL-specific traps:
    nothing at all - `read()` would happily POST a mutation. See
    `_top_level_operations`.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -223,8 +224,7 @@ class GraphQLConnector(Connector):
                 f"connector '{self.name}' cannot run a subscription over HTTP POST",
                 connector_name=self.name,
                 detail=(
-                    "a subscription is a long-lived stream; this connector is "
-                    "request/response only"
+                    "a subscription is a long-lived stream; this connector is request/response only"
                 ),
             )
 
@@ -492,4 +492,3 @@ register_connector_factory(
         ),
     )
 )
-

@@ -27,6 +27,7 @@ The two halves here are deliberately asymmetric:
   field, not bury it in prose that the supervisor then has to
   re-interpret.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -34,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from praxis.agents.budget import Budget
+from praxis.llm.budget import Budget
 
 
 def _utcnow() -> datetime:
@@ -129,9 +130,7 @@ class TaskContract:
             tuple(authorized_tools) if authorized_tools is not None else parent.authorized_tools
         )
         if parent.authorized_tools:
-            granted = tuple(
-                tool for tool in requested_tools if tool in parent.authorized_tools
-            )
+            granted = tuple(tool for tool in requested_tools if tool in parent.authorized_tools)
         else:
             granted = requested_tools
 

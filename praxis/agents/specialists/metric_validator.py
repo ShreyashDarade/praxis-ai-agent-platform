@@ -19,13 +19,14 @@ nulls in a measure column, a suspiciously round row count suggesting
 truncation, and duplicate dimension keys that indicate the fan-out
 already happened.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-from praxis.agents.budget import Budget
 from praxis.agents.contract import SpecialistResult
 from praxis.agents.subagent import AgentContext, AgentManifest, SubAgent, register_agent
+from praxis.llm.budget import Budget
 from praxis.semantic.validation import Severity, validate_query_request
 
 

@@ -11,16 +11,17 @@ into these same functions.
 `ensure_default_tenant` is idempotent and safe to call on every
 startup: it is what guarantees `DEFAULT_TENANT_ID` always resolves to a
 real row, including on a database created by `Base.metadata.create_all`
-(every test) rather than by the Alembic migration.
+(every test) rather than by the Liquibase migration.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from praxis.memory.db import PostgresStore
-from praxis.memory.models import (
+from praxis.persistence.db import PostgresStore
+from praxis.persistence.models import (
     DEFAULT_TENANT_ID,
     DEFAULT_TENANT_SLUG,
     ApiKey,

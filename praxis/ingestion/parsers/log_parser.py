@@ -47,6 +47,7 @@ mid-character by rotation, or carry a stray byte from one misbehaving
 process, and refusing to ingest a 200 MB log over one bad byte is the
 wrong trade for this format specifically.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -107,9 +108,7 @@ class LogParser(Parser):
 
         header = f"Log file: {len(lines)} lines"
         if levels:
-            census = ", ".join(
-                f"{level} ({count})" for level, count in sorted(levels.items())
-            )
+            census = ", ".join(f"{level} ({count})" for level, count in sorted(levels.items()))
             header += f"; levels present: {census}"
         else:
             header += "; no recognised log levels"
@@ -136,4 +135,3 @@ def _level_of(line: str) -> str | None:
 
 
 register_parser(LogParser())
-
