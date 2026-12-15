@@ -46,7 +46,11 @@ praxis/_quarantine/
 # matches a directory of that name at ANY depth - which silently
 # excluded .github/scripts/ and shipped a workflow whose script was
 # never committed.
-/docs/
+# Local docs stay untracked, except what the README links to: its screenshots and the
+# technical guide. (Same per-child re-include pattern as /tests/ below.)
+/docs/*
+!/docs/screenshots/
+!/docs/TECHNICAL.md
 # The owner's full suite stays untracked, but the self-contained unit
 # tests (no database, Docker or network) are tracked so CI has something
 # real to run. `/tests/` as a directory pattern cannot be re-included
