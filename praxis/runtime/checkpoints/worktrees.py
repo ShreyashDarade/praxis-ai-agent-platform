@@ -127,3 +127,4 @@ class WorktreeManager:
                     found.append(WorktreeInfo(branch.removeprefix(self._prefix), branch, path))
                 path = branch = None
         return found
+
