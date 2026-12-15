@@ -69,10 +69,15 @@ async def model(agent, args):
     s = agent.session
     if not args:
         return CommandResult(f"{s.settings.model.provider}:{s.settings.model.name}")
+    before = s.settings.model.name
+    pre = await s.hooks.run("pre_model_switch", {"before": before, "after": args.strip()})
+    if pre.blocked:
+        return CommandResult(f"model not changed: {pre.reason}")
     updated = s.settings.model.model_copy(update={"name": args.strip()})
     agent.model = create_model(updated)
     agent.compactor._model = agent.model
     s.settings = s.settings.model_copy(update={"model": updated})
+    await s.hooks.run("post_model_switch", {"before": before, "after": updated.name})
     return CommandResult(f"model set to {updated.name}")
 
 
@@ -121,6 +126,9 @@ async def compact(agent, args):
 
 @command("init", "have the model write a PRAXIS.md for this project")
 async def init(agent, args):
+    setup = await agent.session.hooks.run("setup", {"trigger": "init"})
+    if setup.blocked:
+        return CommandResult(f"setup blocked: {setup.reason}")
     return CommandResult(
         prompt=(
             "Explore this project (README, build files, tests) and write a concise PRAXIS.md at "

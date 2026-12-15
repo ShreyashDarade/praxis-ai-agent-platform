@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Praxis Buddy</title>
+<style>
+  :root { --ink:#161614; --ink3:#77766f; --accent:#0B6E5F; --bad:#b42318; --line:#e4e3de; --bg:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#f2f1ec; --ink3:#9a9993; --accent:#41C7B0; --line:#2a2a27; --bg:#0f0f0e; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:24px 18px; display:grid; gap:16px; }
+  h1 { margin:0; font-size:26px; letter-spacing:-0.02em; }
+  button { font:inherit; min-height:44px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); padding:0 16px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.deny { color:var(--bad); }
+  input { font:inherit; min-height:44px; border:1px solid var(--line); border-radius:10px; padding:0 12px; width:9ch; letter-spacing:0.2em; background:var(--bg); color:var(--ink); }
+  .req { border:1px solid var(--line); border-radius:12px; padding:12px; display:grid; gap:8px; }
+  .meta { color:var(--ink3); font-size:14px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Praxis Buddy</h1>
+  <p class="meta">Approve or deny what the agent asks for, from your phone. Open this page in Chrome on Android, enter the PIN shown in Praxis, then connect.</p>
+  <div class="row"><label>PIN <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"></label><button class="primary" id="connect">Connect</button></div>
+  <p id="state" class="meta" role="status">Not connected.</p>
+  <section id="list" aria-label="Waiting for you"></section>
+</main>
+<script>
+const SERVICE = "6f1a0001-5e2d-4a7b-9c3d-7072617869a1", STATUS = "6f1a0002-5e2d-4a7b-9c3d-7072617869a1",
+      PENDING = "6f1a0003-5e2d-4a7b-9c3d-7072617869a1", DECISION = "6f1a0004-5e2d-4a7b-9c3d-7072617869a1";
+let chars = {};
+const say = (t) => document.getElementById("state").textContent = t;
+const dec = new TextDecoder(), enc = new TextEncoder();
+async function refresh() {
+  const items = JSON.parse(dec.decode(await chars.pending.readValue()));
+  const list = document.getElementById("list"); list.innerHTML = "";
+  if (!items.length) { list.innerHTML = '<p class="meta">Nothing is waiting.</p>'; return; }
+  for (const it of items) {
+    const box = document.createElement("div"); box.className = "req";
+    box.innerHTML = `<strong></strong><span class="meta"></span><div class="row"><button class="primary">Allow</button><button class="deny">Deny</button></div>`;
+    box.querySelector("strong").textContent = it.tool; box.querySelector(".meta").textContent = it.what;
+    const [allow, deny] = box.querySelectorAll("button");
+    allow.onclick = () => decide(it.id, "allow"); deny.onclick = () => decide(it.id, "deny");
+    list.appendChild(box);
+  }
+}
+async function decide(id, verdict) {
+  const pin = document.getElementById("pin").value.trim();
+  await chars.decision.writeValue(enc.encode(`${pin}:${id}:${verdict}`));
+  say(`Sent: ${verdict}.`); setTimeout(refresh, 600);
+}
+document.getElementById("connect").onclick = async () => {
+  if (!navigator.bluetooth) { say("This browser has no Web Bluetooth. Use Chrome on Android."); return; }
+  try {
+    const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    chars = { status: await svc.getCharacteristic(STATUS), pending: await svc.getCharacteristic(PENDING), decision: await svc.getCharacteristic(DECISION) };
+    say(`Connected to ${device.name || "Praxis"}.`); await refresh(); setInterval(refresh, 5000);
+  } catch (err) { say("Could not connect: " + err.message); }
+};
+</script>
+</body>
+</html>

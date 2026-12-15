@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Praxis</title>
+<style>
+  :root { color-scheme: light dark; --ink: #161614; --ink-3: #8a8984; --accent: #0B6E5F; --bg: #ffffff; --line: #e4e3de; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f2f1ec; --ink-3: #8f8e88; --accent: #41C7B0; --bg: #0f0f0e; --line: #2a2a27; } }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { height: 100%; display: grid; place-items: center; }
+  .box { width: min(440px, 86vw); display: grid; gap: 18px; }
+  h1 { margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.03em; }
+  h1 em { font: italic 400 34px/1 "Instrument Serif", Georgia, serif; color: var(--ink-3); margin-left: 6px; }
+  .bar { height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 30%; background: var(--accent); animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar span { animation: none; width: 100%; opacity: .5; } }
+  #step { color: var(--ink-3); font-size: 13px; min-height: 20px; }
+  #error { display: none; white-space: pre-wrap; font: 12px/1.5 ui-monospace, "JetBrains Mono", monospace; color: #b42318; border: 1px solid var(--line); padding: 10px; border-radius: 8px; max-height: 40vh; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <div class="box" role="status" aria-live="polite">
+    <h1>Praxis<em>Console</em></h1>
+    <div class="bar" aria-hidden="true"><span></span></div>
+    <div id="step">Starting Praxis</div>
+    <pre id="error"></pre>
+  </div>
+</main>
+<script>
+  // The console is served by the in-process core through the app's own praxis:// scheme.
+  const consoleUrl = /Windows/.test(navigator.userAgent) ? "http://praxis.localhost/app/" : "praxis://localhost/app/";
+  const steps = { "starting the database": "Starting the database", "preparing the schema": "Preparing your data",
+                  "loading the platform": "Loading the agents and tools" };
+  async function poll() {
+    try {
+      const s = await window.__TAURI_INTERNALS__.invoke("core_status");
+      if (s.ready) { location.replace(s.next ? consoleUrl.replace(/\/app\/?$/, "") + s.next : consoleUrl); return; }
+      if (s.failed) {
+        document.getElementById("step").textContent = "Praxis could not start";
+        const e = document.getElementById("error"); e.style.display = "block"; e.textContent = s.failed + "\n\n" + (s.log || []).join("\n");
+        return;
+      }
+      const last = (s.log || []).filter((l) => steps[l]).pop();
+      if (last) document.getElementById("step").textContent = steps[last];
+    } catch (err) { /* the shell is still starting */ }
+    setTimeout(poll, 400);
+  }
+  poll();
+</script>
+</body>
+</html>

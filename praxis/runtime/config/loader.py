@@ -6,6 +6,9 @@
     4. local file         <cwd>/.praxis/settings.local.toml    (gitignore this)
     5. environment        PRAXIS_CODE__SECTION__KEY=value
     6. command-line / SDK overrides
+    7. managed policy     PRAXIS_MANAGED_SETTINGS, else %ProgramData%/Praxis/managed-settings.toml
+                          (/etc/praxis/managed-settings.toml): an administrator's settings win
+                          over everything, and its `[policy]` can lock rules, hooks and models
 
 Scalars: the highest layer wins. Lists (permission rules, hooks, plugin and
 marketplace lists, extra dirs) concatenate across layers, because a project
@@ -43,6 +46,8 @@ class LoadedSettings:
     settings: Settings
     sources: dict[str, str] = field(default_factory=dict)  # "permissions.mode" -> "project"
     files: list[Path] = field(default_factory=list)  # files that existed and were read
+    cwd: Path | None = None  # what load_settings was called with, so it can be reloaded
+    overrides: dict[str, Any] | None = None
 
 
 def _read_toml(path: Path) -> dict[str, Any]:
@@ -105,6 +110,62 @@ def _env_layer(env: dict[str, str]) -> dict[str, Any]:
     return tree
 
 
+def managed_settings_path(env: dict[str, str]) -> Path | None:
+    if env.get("PRAXIS_MANAGED_SETTINGS"):
+        return Path(env["PRAXIS_MANAGED_SETTINGS"])
+    if os.name == "nt":
+        base = env.get("ProgramData") or env.get("PROGRAMDATA") or "C:/ProgramData"
+        return Path(base) / "Praxis" / "managed-settings.toml"
+    return Path("/etc/praxis/managed-settings.toml")
+
+
+def apply_managed(
+    merged: dict[str, Any], managed: dict[str, Any], sources: dict[str, str]
+) -> dict[str, Any]:
+    """The administrator's layer: its policy may first drop what others configured."""
+    policy = managed.get("policy", {})
+    if policy.get("allow_managed_permission_rules_only"):
+        perms = merged.setdefault("permissions", {})
+        for key in ("allow", "ask"):
+            perms[key] = []
+    if policy.get("allow_managed_hooks_only"):
+        hooks = merged.get("hooks", {})
+        for key, value in list(hooks.items()):
+            if isinstance(value, list):
+                hooks[key] = []
+    out = _merge(merged, managed, "managed", sources)
+    if policy.get("disable_bypass_mode"):
+        out.setdefault("permissions", {})["allow_bypass"] = False
+        if out["permissions"].get("mode") == "bypass":
+            out["permissions"]["mode"] = "default"
+    return out
+
+
+def check_policy(settings: Settings) -> None:
+    policy = settings.policy
+    if policy.available_models and settings.model.name not in policy.available_models:
+        raise ConfigError(
+            f"model '{settings.model.name}' is not allowed by policy "
+            f"(available: {', '.join(policy.available_models)})"
+        )
+    if policy.required_minimum_version:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            current = version("praxis-platform")
+        except PackageNotFoundError:
+            return
+
+        def key(v: str) -> tuple:
+            return tuple(int(p) if p.isdigit() else 0 for p in v.split("."))
+
+        if key(current) < key(policy.required_minimum_version):
+            raise ConfigError(
+                f"policy requires praxis {policy.required_minimum_version} or newer "
+                f"(installed: {current}); run: praxis code update"
+            )
+
+
 def load_settings(
     cwd: str | Path | None = None,
     *,
@@ -117,6 +178,8 @@ def load_settings(
 
     layers: list[tuple[str, Path | None, dict[str, Any] | None]] = [
         ("user", home / "settings.toml", None),
+        # Written by the app's Settings page (model, keys-free tool switches), never by hand.
+        ("app", home / "settings.app.toml", None),
         ("project", cwd_path / ".praxis" / "settings.toml", None),
         ("local", cwd_path / ".praxis" / "settings.local.toml", None),
     ]
@@ -131,11 +194,20 @@ def load_settings(
     merged = _merge(merged, _env_layer(env), "env", sources)
     if overrides:
         merged = _merge(merged, overrides, "cli", sources)
+    merged.pop("policy", None)  # only the managed file may set policy
+    managed_path = managed_settings_path(env)
+    if managed_path is not None and managed_path.is_file():
+        managed = _read_toml(managed_path)
+        merged = apply_managed(merged, managed, sources)
+        files.append(managed_path)
 
     try:
         settings = Settings.model_validate(merged)
     except ValidationError as exc:
         raise ConfigError(f"invalid settings: {exc}") from exc
+    check_policy(settings)
     if settings.home is None:
         settings = settings.model_copy(update={"home": str(home)})
-    return LoadedSettings(settings=settings, sources=sources, files=files)
+    return LoadedSettings(
+        settings=settings, sources=sources, files=files, cwd=cwd_path, overrides=overrides
+    )

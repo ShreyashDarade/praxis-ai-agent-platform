@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { LogOut, Menu, Moon, Sun } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
-import { listTasks } from "@/api/endpoints";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { isDesktop } from "@/api/client";
+import { codeCreateSession, listTasks } from "@/api/endpoints";
 import { useAuth } from "@/auth/AuthContext";
 import { Button, Loading } from "@/components/ui";
 import { useTheme } from "@/lib/theme";
@@ -14,6 +15,22 @@ export function Shell() {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   useEffect(() => setOpen(false), [location.pathname]);
+  const navigate = useNavigate();
+
+  // Desktop quick entry (Ctrl+Alt+Space from anywhere): a fresh session, composer ready.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    const quick = async () => {
+      try {
+        const s = await codeCreateSession({ cwd: null, mode: "default" });
+        navigate(`/code/${encodeURIComponent(s.id)}`);
+      } catch {
+        navigate("/code");
+      }
+    };
+    window.addEventListener("praxis:quick-entry", quick);
+    return () => window.removeEventListener("praxis:quick-entry", quick);
+  }, [navigate]);
 
   // Waiting tasks badge on "Tasks": the queue that needs a person.
   const waiting = useQuery({
@@ -44,9 +61,9 @@ export function Shell() {
             <div className="rail-group" key={group.label}>
               <div className="rail-label">{group.label}</div>
               {items.map((item) => (
-                <NavLink key={item.to} to={item.to} end={item.to === "/"} className="rail-link">
+                <NavLink key={item.to} to={item.to} end={item.to === "/"} className="rail-link" title={item.label}>
                   <item.icon size={18} strokeWidth={1.5} aria-hidden />
-                  {item.label}
+                  <span className="label">{item.label}</span>
                   {item.to === "/tasks" && waiting.data ? (
                     <span className="count" aria-label={`${waiting.data} waiting for you`}>{waiting.data}</span>
                   ) : null}
@@ -77,7 +94,7 @@ export function Shell() {
             icon={<Menu size={18} aria-hidden />}
             onClick={() => setOpen((o) => !o)}
           />
-          <span className="meta">Tenant <span className="chip">{me?.tenant_id.slice(0, 8)}</span></span>
+          {!isDesktop() && <span className="meta">Tenant <span className="chip">{me?.tenant_id.slice(0, 8)}</span></span>}
           <span className="spacer" />
           <Button
             variant="quiet"

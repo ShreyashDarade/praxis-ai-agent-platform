@@ -35,16 +35,24 @@ class RemotePrompter(Prompter):
     def __init__(self, timeout: float) -> None:
         self._timeout = timeout
         self.pending: dict[str, asyncio.Future[Answer]] = {}
+        self.info: dict[str, dict[str, str]] = {}  # what each pending request is (for Buddy)
 
     async def ask(self, request: PermissionRequest) -> Answer:
         future: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self.pending[request.id] = future
+        self.info[request.id] = {
+            "tool": request.tool,
+            "target": request.target,
+            "description": request.description,
+            "kind": request.kind,
+        }
         try:
             return await asyncio.wait_for(future, timeout=self._timeout)
         except TimeoutError:
             return Answer(False, message=f"no answer within {self._timeout:.0f}s")
         finally:
             self.pending.pop(request.id, None)
+            self.info.pop(request.id, None)
 
     def respond(self, request_id: str, answer: Answer) -> bool:
         future = self.pending.get(request_id)
@@ -102,6 +110,66 @@ class SessionManager:
         self._model_factory = model_factory
         self._sessions: dict[str, Managed] = {}
         self._janitor: asyncio.Task | None = None
+        self._pumps: dict[str, asyncio.Task] = {}
+
+    # -- registry: sessions survive a daemon restart as "stopped", ready to respawn -- #
+
+    @property
+    def registry_path(self) -> Path:
+        from praxis.runtime.config import runtime_home
+
+        s = self.settings
+        return runtime_home({"PRAXIS_CODE_HOME": s.home} if s.home else {}) / "daemon-sessions.json"
+
+    def registry(self) -> dict[str, dict]:
+        import json
+
+        try:
+            data = json.loads(self.registry_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _record(self, sid: str, **changes) -> None:
+        import json
+
+        data = self.registry()
+        entry = {**data.get(sid, {}), **changes, "updated": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        data[sid] = entry
+        self.registry_path.parent.mkdir(parents=True, exist_ok=True)
+        self.registry_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+    def forget(self, sid: str) -> None:
+        import json
+
+        data = self.registry()
+        if data.pop(sid, None) is not None:
+            self.registry_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+    def _start_inbox_pump(self, managed: Managed) -> None:
+        """Runs what lands in a session's inbox (monitor wakes, scheduled prompts) as turns."""
+        agent = managed.agent
+
+        async def pump() -> None:
+            while True:
+                job_id, prompt = await agent.session.inbox.get()
+                while agent.busy:
+                    await asyncio.sleep(0.5)
+                agent.mark_inbox_consumed(job_id)
+                agent.session.services.setdefault("monitor_wakes", set()).discard(
+                    str(job_id).removeprefix("monitor:")
+                )
+                managed.start_background(prompt)
+
+        self._pumps[agent.session.id] = asyncio.create_task(pump())
+
+    async def respawn(self, sid: str) -> Managed:
+        entry = self.registry().get(sid)
+        if entry is None:
+            raise UnknownSession(f"no saved session '{sid}'")
+        if sid in self._sessions:
+            return self._sessions[sid]
+        return await self.create(entry.get("cwd"), entry.get("mode"), sid)
 
     @property
     def settings(self):
@@ -170,6 +238,13 @@ class SessionManager:
         agent.session.services["config_sources"] = self.loaded.sources
         managed = Managed(agent, prompter)
         self._sessions[agent.session.id] = managed
+        self._start_inbox_pump(managed)
+        self._record(
+            agent.session.id,
+            cwd=str(agent.session.cwd),
+            mode=agent.session.permissions.mode,
+            status="running",
+        )
         return managed
 
     def get(self, session_id: str) -> Managed:
@@ -186,6 +261,10 @@ class SessionManager:
         managed = self._sessions.pop(session_id, None)
         if managed is None:
             return False
+        pump = self._pumps.pop(session_id, None)
+        if pump:
+            pump.cancel()
+        self._record(session_id, status="stopped")
         managed.agent.cancel()
         with contextlib.suppress(Exception):
             await managed.agent.close()

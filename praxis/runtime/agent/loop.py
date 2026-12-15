@@ -70,6 +70,22 @@ def is_context_overflow(exc: BaseException) -> bool:
     return any(hint in text for hint in _OVERFLOW_HINTS)
 
 
+def result_content(output: ToolOutput) -> str | list[dict[str, Any]]:
+    """A tool result's content: plain text, or text plus image blocks the model can see."""
+    images = output.metadata.get("images") if output.metadata else None
+    if not images:
+        return output.text
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": output.text}]
+    for img in images[:8]:
+        blocks.append(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": img["media_type"], "data": img["data"]},
+            }
+        )
+    return blocks
+
+
 class Agent:
     def __init__(self, session: Session, model: ModelClient, prompter: Prompter | None = None):
         self.session = session
@@ -97,6 +113,24 @@ class Agent:
             spawn_subagent=self._spawn_subagent,
         )
         session.services.setdefault("subagents", [])
+        from praxis.runtime.agent.subagents import SubagentManager
+        from praxis.runtime.models.usage_ledger import UsageLedger
+
+        self.usage_ledger = UsageLedger(session.home, session.settings)
+
+        self.subagents = SubagentManager(self)
+        session.services["subagent_manager"] = self.subagents
+        session.services["stop_subagent"] = self.subagents.stop
+        session.hooks.prompt_evaluator = self._hook_prompt
+        session.hooks.agent_evaluator = self._hook_agent
+        session.hooks.rule_matcher = self._hook_rule_matches
+        session.tasks.listener = session.fire_hook
+        session.services["fire_hook"] = session.fire_hook
+        session.services["session_dir"] = str(session.directory)
+        session.services["monitor_wake"] = self._monitor_wake
+        session.services["emit"] = session.emit
+        session.services["runtime_home"] = str(session.home)
+        session.services["expand_skill_shell"] = self.expand_skill_shell
         from praxis.runtime.agent.commands import CommandRouter
 
         self.commands = CommandRouter(self)
@@ -165,6 +199,12 @@ class Agent:
                 yield Event("exit", {})
             if result.prompt is None:
                 return
+            expansion = await self.session.hooks.run(
+                "user_prompt_expansion", {"command": line, "prompt": result.prompt}
+            )
+            if expansion.blocked:
+                yield Event("blocked", {"reason": expansion.reason})
+                return
             line = result.prompt
         async for event in self.run(line):
             yield event
@@ -219,6 +259,10 @@ class Agent:
     async def compact_now(self, instructions: str = "") -> Event:
         await self.session.hooks.run("pre_compact", {"trigger": "manual"})
         result = await self._compact(instructions)
+        await self.session.hooks.run(
+            "post_compact",
+            {"trigger": "manual", "before": result.before_tokens, "after": result.after_tokens},
+        )
         return Event(
             "compacted",
             {
@@ -234,10 +278,25 @@ class Agent:
         self.cancel()
         with contextlib.suppress(Exception):
             await s.hooks.run("session_end", {})
+            await s.hooks.drain()
         with contextlib.suppress(Exception):
             await s.tasks.shutdown()
         with contextlib.suppress(Exception):
             await close_browser(s.services)
+        with contextlib.suppress(Exception):
+            await self.subagents.stop_all()
+        if s.services.get("monitors") is not None:
+            with contextlib.suppress(Exception):
+                await s.services["monitors"].stop_all()
+        for client in (s.services.get("lsp_clients") or {}).values():
+            with contextlib.suppress(Exception):
+                await client.close()
+        if s.services.get("js_repl") is not None:
+            with contextlib.suppress(Exception):
+                await s.services["js_repl"].close()
+        if s.services.get("mcp") is not None:
+            with contextlib.suppress(Exception):
+                await s.services["mcp"].close()
         with contextlib.suppress(Exception):
             from praxis.runtime.tools.builtin.kernel import shutdown_kernels
 
@@ -367,6 +426,9 @@ class Agent:
                     "on_error", {"source": "turn", "error": f"{type(exc).__name__}: {exc}"}
                 )
                 await self.session.hooks.run("post_task", {"kind": "user", "status": "failed"})
+                await self.session.hooks.run(
+                    "stop_failure", {"error": f"{type(exc).__name__}: {exc}"}
+                )
         finally:
             # Whatever happened, leave a transcript a provider will accept next time.
             with contextlib.suppress(Exception):
@@ -379,6 +441,12 @@ class Agent:
             self._started = True
             outcome = await s.hooks.run("session_start", {})
             s.extra_context.extend(outcome.context)
+            loaded = await s.hooks.run(
+                "instructions_loaded",
+                {"files": [str(f) for f in s.memory.files], "chars": len(s.memory.text)},
+            )
+            s.extra_context.extend(loaded.context)
+        await self._report_changed_files()
         outcome = await s.hooks.run("user_prompt_submit", {"prompt": text})
         for warning in outcome.warnings:
             emit(Event("warning", {"message": warning}))
@@ -432,6 +500,8 @@ class Agent:
             emit(
                 Event("assistant_message", {"text": text_out, "stop_reason": completed.stop_reason})
             )
+            if text_out and s.hooks.has("message_display"):
+                await s.hooks.run("message_display", {"text": text_out})
 
             uses = [b for b in blocks_out if b["type"] == "tool_use"]
             if not uses:
@@ -455,7 +525,7 @@ class Agent:
                         {
                             "type": "tool_result",
                             "tool_use_id": block["id"],
-                            "content": output.text,
+                            "content": result_content(output),
                             "is_error": output.is_error,
                         }
                     )
@@ -473,6 +543,16 @@ class Agent:
                     if b["id"] not in answered
                 ]
                 s.append(Message("user", results))
+            if s.hooks.has("post_tool_batch"):
+                await s.hooks.run(
+                    "post_tool_batch",
+                    {
+                        "tools": [
+                            {"tool_name": b["name"], "tool_input": b.get("input", {})} for b in uses
+                        ],
+                        "errors": sum(1 for r in results if r.get("is_error")),
+                    },
+                )
             if self._cancelled:
                 break
         else:
@@ -539,10 +619,12 @@ class Agent:
 
     async def _call_model(self, emit) -> Completed:
         s = self.session
+        self.usage_ledger.settings = s.settings
+        self.usage_ledger.check()
         request = ModelRequest(
             system=build_system_prompt(s),
             messages=list(s.messages),
-            tools=s.tools.specs(),
+            tools=self._active_specs(),
             max_tokens=s.settings.model.max_tokens,
         )
         completed: Completed | None = None
@@ -560,6 +642,9 @@ class Agent:
         if completed is None:
             raise RuntimeError("the model stream ended without a response")
         s.usage.add(completed.usage)
+        self.usage_ledger.record(
+            s.id, s.settings.model.name, completed.usage.input_tokens, completed.usage.output_tokens
+        )
         s.last_input_tokens = completed.usage.input_tokens
         emit(
             Event(
@@ -630,6 +715,10 @@ class Agent:
         if result.compacted:
             s.replace_messages(result.messages)
             s.last_input_tokens = 0
+            await s.hooks.run(
+                "post_compact",
+                {"trigger": "auto", "before": result.before_tokens, "after": result.after_tokens},
+            )
             emit(
                 Event(
                     "compacted",
@@ -735,7 +824,22 @@ class Agent:
                 )
 
         decision = s.permissions.check(tool, args)
+        if decision.action == "ask" and s.hooks.has("permission_request"):
+            # A permission_request hook may answer instead of a person.
+            verdict = await s.hooks.run(
+                "permission_request", {**hook_payload, "reason": decision.reason}
+            )
+            if verdict.decision == "allow" and not verdict.blocked:
+                from praxis.runtime.permissions.engine import Decision
+
+                decision = Decision("allow", f"allowed by hook: {verdict.reason}".strip())
+            elif verdict.decision == "deny" or verdict.blocked:
+                from praxis.runtime.permissions.engine import Decision
+
+                decision = Decision("deny", f"denied by hook: {verdict.reason}".strip())
+        decision = await self._auto_classify(tool, name, args, decision, emit)
         if decision.action == "deny":
+            await s.hooks.run("permission_denied", {**hook_payload, "reason": decision.reason})
             return self._finish(call_id, name, ToolOutput(f"denied: {decision.reason}", True), emit)
         if decision.action == "ask" and not pre_approved and not interactive:
             return self._finish(
@@ -752,6 +856,7 @@ class Agent:
             request = PermissionRequest(
                 uuid.uuid4().hex[:8], name, tool.match_target(args), description, decision.reason
             )
+            proposal = self._edit_proposal(name, args)
             emit(
                 Event(
                     "permission_request",
@@ -760,6 +865,7 @@ class Agent:
                         "tool": name,
                         "description": description,
                         "reason": decision.reason,
+                        **({"proposal": proposal} if proposal else {}),
                     },
                 )
             )
@@ -771,6 +877,11 @@ class Agent:
 
                     answer = Answer(True, message="approved by the caller")
                 else:
+                    if s.hooks.has("notification"):
+                        await s.hooks.run(
+                            "notification",
+                            {"kind": "permission", "message": f"approval needed: {description}"},
+                        )
                     answer = await self.prompter.ask(request)
             except asyncio.CancelledError:
                 raise
@@ -781,11 +892,20 @@ class Agent:
             emit(Event("permission_result", {"id": request.id, "allowed": answer.allow}))
             if not answer.allow:
                 why = f" ({answer.message})" if answer.message else ""
+                await s.hooks.run(
+                    "permission_denied", {**hook_payload, "reason": f"the user declined{why}"}
+                )
                 return self._finish(
                     call_id, name, ToolOutput(f"the user declined{why}", True), emit
                 )
             if answer.remember:
                 s.permissions.remember(tool, tool.match_target(args))
+            if answer.content is not None and name in ("write_file", "edit_file"):
+                # The person accepted only part of the change: write their version.
+                writer = s.tools.get("write_file")
+                if writer is not None:
+                    tool, name = writer, "write_file"
+                    args = {"path": args["path"], "content": answer.content}
 
         try:
             output = await tool.run(args, self._context())
@@ -816,8 +936,18 @@ class Agent:
                 output.text += "\n" + "\n".join(f"[hook] {c}" for c in post2.context)
         if output.is_error:
             await s.hooks.run(
+                "post_tool_use_failure", {**hook_payload, "error": output.text[:4000]}
+            )
+            await s.hooks.run(
                 "on_error", {**hook_payload, "error": output.text[:4000], "source": "tool"}
             )
+        elif tool.category is Category.EDIT:
+            # The agent's own writes are not "changed outside" for file_changed.
+            mtimes = s.services.setdefault("file_mtimes", {})
+            for raw in tool.paths(args):
+                with contextlib.suppress(OSError):
+                    resolved = str(self._context().resolve(raw))
+                    mtimes[resolved] = Path(resolved).stat().st_mtime
         elif s.settings.memory.load_module_instructions:
             notes = self._module_instructions(tool, args)
             if notes:
@@ -875,6 +1005,191 @@ class Agent:
         )
         return output
 
+    def _edit_proposal(self, name: str, args: dict) -> dict | None:
+        """Before/after text of a proposed file change, for per-hunk review in a UI."""
+        if name not in ("write_file", "edit_file") or "path" not in args:
+            return None
+        path = self._context().resolve(str(args["path"]))
+        before = ""
+        if path.is_file():
+            if path.stat().st_size > 400_000:
+                return None
+            before = path.read_text(encoding="utf-8", errors="replace")
+        if name == "write_file":
+            after = str(args.get("content", ""))
+        else:
+            old, new = str(args.get("old_string", "")), str(args.get("new_string", ""))
+            if not old or old not in before:
+                return None
+            after = (
+                before.replace(old, new) if args.get("replace_all") else before.replace(old, new, 1)
+            )
+        return {"path": str(args["path"]), "before": before, "after": after}
+
+    # -- auto-mode classifier --------------------------------------------------------- #
+
+    async def _auto_classify(self, tool, name: str, args: dict, decision, emit):
+        """In auto mode with the model classifier, a model decides what the rules would ask."""
+        from praxis.runtime.permissions.engine import Decision
+
+        s = self.session
+        cfg = s.settings.permissions.auto_mode
+        if s.permissions.mode != "auto" or cfg.classifier != "model":
+            return decision
+        judge_allowed = cfg.classify_all_shell and name in ("bash", "powershell")
+        if decision.action != "ask" and not (decision.action == "allow" and judge_allowed):
+            return decision
+        from praxis.runtime.models.base import ModelRequest
+        from praxis.runtime.permissions.classifier import SYSTEM, build_prompt, parse_verdict
+
+        prompt = build_prompt(cfg, name, args, str(s.cwd), decision.reason)
+        try:
+            model = self.model
+            if cfg.model and s.settings.model.provider != "scripted":
+                from praxis.runtime.models.factory import create_model
+
+                model = create_model(s.settings.model.model_copy(update={"name": cfg.model}))
+            reply = await self.side_complete(
+                ModelRequest(system=SYSTEM, messages=[Message.user(prompt)], max_tokens=300),
+                model,
+            )
+            text = "".join(b.get("text", "") for b in reply.blocks if b.get("type") == "text")
+            verdict, why = parse_verdict(text)
+        except Exception as exc:  # noqa: BLE001 - a broken classifier asks, never allows
+            verdict, why = "ask", f"classifier failed: {exc}"
+        emit(Event("auto_mode_decision", {"tool": name, "verdict": verdict, "reason": why}))
+        if verdict == "allow":
+            return Decision("allow", f"auto mode classifier: {why}")
+        if verdict == "deny":
+            return Decision("deny", f"auto mode classifier (hard deny): {why}")
+        return Decision("ask", f"auto mode classifier wants a person: {why}")
+
+    async def side_complete(self, request, model=None):
+        """A model call outside the turn (suggestions, /btw, hooks, the classifier):
+        counted in the session and in the usage ledger like any other call."""
+        client = model or self.model
+        self.usage_ledger.settings = self.session.settings
+        self.usage_ledger.check()
+        reply = await client.complete(request)
+        self.session.usage.add(reply.usage)
+        self.usage_ledger.record(
+            self.session.id,
+            getattr(client, "name", "") or self.session.settings.model.name,
+            reply.usage.input_tokens,
+            reply.usage.output_tokens,
+        )
+        return reply
+
+    # -- hook evaluators -------------------------------------------------------------- #
+
+    async def _hook_prompt(self, prompt: str, model_name: str | None) -> str:
+        from praxis.runtime.hooks.runner import HOOK_JUDGE_SYSTEM
+        from praxis.runtime.models.base import ModelRequest
+
+        reply = await self.side_complete(
+            ModelRequest(system=HOOK_JUDGE_SYSTEM, messages=[Message.user(prompt)], max_tokens=600)
+        )
+        return "".join(b.get("text", "") for b in reply.blocks if b.get("type") == "text")
+
+    async def _hook_agent(self, brief: str) -> str:
+        result = await self._spawn_subagent("hook verifier", brief, True, _from_hook=True)
+        return result.get("report") or result.get("error") or ""
+
+    def _hook_rule_matches(self, rule: str, tool_name: str, args: dict) -> bool:
+        from praxis.runtime.permissions.rules import Rule
+
+        tool = self.session.tools.get(tool_name)
+        if tool is None:
+            return False
+        try:
+            return Rule.parse(rule).matches(tool, tool.match_target(args))
+        except Exception:  # noqa: BLE001 - a malformed rule never matches
+            return False
+
+    def _active_specs(self) -> list[dict[str, Any]]:
+        """Tool specs sent to the model: deferred tools stay out until tool_search loads them."""
+        from fnmatch import fnmatch
+
+        s = self.session
+        cfg = s.settings.tools
+        tools = list(s.tools)
+        mcp = [t for t in tools if t.name.startswith("mcp__")]
+        deferred = {
+            t.name: t
+            for t in tools
+            if any(fnmatch(t.name, pat) for pat in cfg.deferred)
+            or (t in mcp and len(mcp) > cfg.defer_mcp_over)
+        }
+        s.services["deferred_tools"] = deferred
+        loaded = s.services.get("loaded_tools", set())
+        return [t.spec() for t in tools if t.name not in deferred or t.name in loaded]
+
+    def _monitor_wake(self, monitor_id: str, line: str) -> None:
+        """A monitor line while nobody is talking to the agent wakes it (REPL/server inbox)."""
+        if self._busy.locked():
+            return  # a running turn sees the line as a notice at its next step
+        pending = self.session.services.setdefault("monitor_wakes", set())
+        if monitor_id in pending:
+            return
+        pending.add(monitor_id)
+        self.session.inbox.put_nowait(
+            (f"monitor:{monitor_id}", f"Monitor {monitor_id} reported new output; review it.")
+        )
+
+    async def expand_skill_shell(self, text: str) -> str:
+        """Runs !`command` injections in a skill or command body; output replaces them.
+
+        Each command passes the pre_skill_shell_command hook and the permission rules; one
+        that would need approval is not run (nobody can be asked mid-expansion).
+        """
+        import re
+
+        from praxis.runtime.kernel.shell import run_command
+
+        s = self.session
+        pattern = re.compile(r"!`([^`\n]+)`")
+        if not pattern.search(text):
+            return text
+        bash = s.tools.get("bash")
+        parts, last = [], 0
+        for match in pattern.finditer(text):
+            parts.append(text[last : match.start()])
+            last = match.end()
+            command = match.group(1).strip()
+            hook = await s.hooks.run(
+                "pre_skill_shell_command", {"command": command, "target": command}
+            )
+            if hook.blocked:
+                parts.append(f"[blocked: {hook.reason}]")
+                continue
+            decision = s.permissions.check(bash, {"command": command}) if bash else None
+            if decision is None or decision.action != "allow":
+                why = decision.reason if decision else "bash is disabled"
+                parts.append(f"[not run: {why}]")
+                continue
+            result = await run_command(
+                command, cwd=s.cwd, shell=s.settings.tools.bash.shell, timeout=60
+            )
+            parts.append(result.output.strip())
+        parts.append(text[last:])
+        return "".join(parts)
+
+    async def _report_changed_files(self) -> None:
+        """file_changed: files the agent read that changed on disk since (outside the agent)."""
+        s = self.session
+        if not s.hooks.has("file_changed"):
+            return
+        seen: dict[str, float] = s.services.setdefault("file_mtimes", {})
+        for raw in list(s.services.get("read_files", set()) or []):
+            try:
+                mtime = Path(raw).stat().st_mtime
+            except OSError:
+                continue
+            before = seen.get(raw)
+            seen[raw] = mtime
+            if before is not None and mtime != before:
+                await s.hooks.run("file_changed", {"target": raw, "path": raw})
+
     # -- questions and subagents ----------------------------------------------------- #
 
     async def _ask_question(self, questions: list[dict]) -> tuple[bool, dict[str, str]]:
@@ -890,6 +1205,9 @@ class Agent:
             "The agent has a question",
             kind="question",
         )
+        elicit = await s.hooks.run("elicitation", {"questions": questions})
+        if elicit.blocked:
+            return False, {}
         s.emit(
             "permission_request",
             id=request.id,
@@ -907,82 +1225,22 @@ class Agent:
             return False, {}
         answers = answers_from_message(answer.message) if answer.allow else {}
         s.emit("permission_result", id=request.id, allowed=bool(answers), answers=answers)
+        await s.hooks.run("elicitation_result", {"questions": questions, "answers": answers})
         return bool(answers), answers
 
-    async def _spawn_subagent(self, description: str, prompt: str, read_only: bool) -> dict:
+    async def _spawn_subagent(
+        self,
+        description: str,
+        prompt: str,
+        read_only: bool | None = None,
+        *,
+        _from_hook: bool = False,
+        **options: Any,
+    ) -> dict:
         """Runs a child agent with a fresh context; its usage counts toward this session."""
-        import time as _time
-
-        from praxis.runtime.agent.factory import build_agent
-
-        s = self.session
-        record = {
-            "id": uuid.uuid4().hex[:8],
-            "description": description,
-            "read_only": read_only,
-            "status": "running",
-            "tools": 0,
-            "last_tool": "",
-            "started_at": _time.time(),
-            "ended_at": None,
-            "report": "",
-            "error": None,
-        }
-        s.services.setdefault("subagents", []).append(record)
-        s.emit("subagent_start", **{k: record[k] for k in ("id", "description", "read_only")})
-        tools = s.settings.tools.model_copy(
-            update={
-                "disabled": sorted(
-                    {*s.settings.tools.disabled, "agent", "ask_user_question", "enter_plan_mode"}
-                )
-            }
+        return await self.subagents.spawn(
+            description, prompt, read_only=read_only, from_hook=_from_hook, **options
         )
-        settings = s.settings.model_copy(update={"tools": tools})
-        mode = "read_only" if read_only else s.permissions.mode
-        if mode in ("plan", "bypass"):
-            mode = "default"
-        child = None
-        try:
-            child = await build_agent(
-                settings, s.cwd, model=self.model, prompter=self.prompter, mode=mode
-            )
-            child.session.services["parent_session"] = s.id
-            async for event in child.handle_input(prompt):
-                if event.kind == "tool_start":
-                    record["tools"] += 1
-                    record["last_tool"] = str(event.data.get("name", ""))
-                    s.emit(
-                        "subagent_progress",
-                        id=record["id"],
-                        tools=record["tools"],
-                        last_tool=record["last_tool"],
-                    )
-                elif event.kind == "assistant_message" and event.data.get("text"):
-                    record["report"] = event.data["text"]
-                elif event.kind == "error":
-                    record["error"] = str(event.data.get("message", "failed"))
-            s.usage.input_tokens += child.session.usage.input_tokens
-            s.usage.output_tokens += child.session.usage.output_tokens
-        except asyncio.CancelledError:
-            record["status"] = "cancelled"
-            raise
-        except Exception as exc:  # noqa: BLE001 - report the failure to the model, not crash
-            record["error"] = str(exc)
-        finally:
-            if child is not None:
-                with contextlib.suppress(Exception):
-                    await child.close()
-            if record["status"] == "running":
-                record["status"] = "failed" if record["error"] else "completed"
-            record["ended_at"] = _time.time()
-            s.emit(
-                "subagent_end",
-                id=record["id"],
-                status=record["status"],
-                tools=record["tools"],
-                report=record["report"][:2000],
-            )
-        return dict(record)
 
     # -- plan approval -------------------------------------------------------------- #
 

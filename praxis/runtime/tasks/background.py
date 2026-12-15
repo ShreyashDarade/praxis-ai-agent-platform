@@ -98,7 +98,14 @@ class TaskManager:
         task.pump = asyncio.create_task(self._pump(task))
         self._tasks[task_id] = task
         self._persist()
+        self._notify("task_created", {"name": task_id, "task_id": task_id, "command": command})
         return task
+
+    def _notify(self, event: str, payload: dict) -> None:
+        listener = getattr(self, "listener", None)
+        if listener is not None:
+            with contextlib.suppress(Exception):  # a listener must never break a task
+                listener(event, payload)
 
     async def _pump(self, task: BackgroundTask) -> None:
         assert task.process is not None and task.process.stdout is not None
@@ -121,6 +128,10 @@ class TaskManager:
                 f" with exit code {code}"
             )
         self._persist()
+        self._notify(
+            "task_completed",
+            {"name": task.id, "task_id": task.id, "status": task.status, "exit_code": code},
+        )
 
     def get(self, task_id: str) -> BackgroundTask | None:
         return self._tasks.get(task_id)
@@ -143,6 +154,11 @@ class TaskManager:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(task.pump, timeout=5)
         return True
+
+    def notify(self, text: str) -> None:
+        """Queues a notice for the model's next step (monitors, subagents, schedulers)."""
+        self._notifications.append(text)
+        del self._notifications[:-200]
 
     def drain_notifications(self) -> list[str]:
         """Completion messages since the last call; shown to the model once."""

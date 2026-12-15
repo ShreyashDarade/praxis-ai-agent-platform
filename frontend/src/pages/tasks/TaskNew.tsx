@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { errorMessage } from "@/api/client";
 import { createIntent } from "@/api/endpoints";
 import type { ExecutionMode } from "@/api/types";
@@ -16,7 +16,8 @@ export const MODES: { value: ExecutionMode; label: string; help: string }[] = [
 export default function TaskNew() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [text, setText] = useState("");
+  const [params] = useSearchParams();
+  const [text, setText] = useState(params.get("intent") ?? "");
   const [mode, setMode] = useState<ExecutionMode>("plan_only");
   const [connector, setConnector] = useState("");
   const [error, setError] = useState<string | null>(null);

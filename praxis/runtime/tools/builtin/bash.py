@@ -64,6 +64,8 @@ class Bash(Tool):
                 metadata={"task_id": task.id},
             )
         timeout = min(requested, cfg.max_timeout_seconds)
+        if cfg.sandbox == "wsl":
+            return await _run_sandboxed(command, ctx, timeout)
         result = await run_command(
             command,
             cwd=ctx.cwd,
@@ -82,3 +84,52 @@ class Bash(Tool):
                 metadata={"exit_code": result.exit_code},
             )
         return ToolOutput(body, metadata={"exit_code": 0})
+
+
+async def _run_sandboxed(command: str, ctx: ToolContext, timeout: float) -> ToolOutput:
+    """Runs the command in the praxis-sandbox VM (see praxis.runtime.sandbox.wsl)."""
+    import asyncio
+    from pathlib import Path
+
+    from praxis.runtime.kernel.shell import kill_tree
+    from praxis.runtime.sandbox import wsl
+
+    cfg = ctx.settings.tools.bash
+    if not ctx.services.get("sandbox_ready"):
+        try:
+            await asyncio.to_thread(
+                wsl.ensure_ready, cfg.sandbox_distro, cfg.sandbox_allowed_domains
+            )
+        except Exception as exc:  # noqa: BLE001 - refuse rather than run unfenced
+            return ToolOutput(
+                f"the sandbox is not available, so the command did not run: {exc}", is_error=True
+            )
+        ctx.services["sandbox_ready"] = True
+    argv = wsl.build_argv(
+        command,
+        ctx.cwd,
+        distro=cfg.sandbox_distro,
+        network=cfg.sandbox_network,
+        extra_dirs=[Path(d) for d in ctx.settings.permissions.additional_dirs],
+        mask_globs=cfg.sandbox_mask_globs,
+    )
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        stdin=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except TimeoutError:
+        kill_tree(proc)
+        return ToolOutput(f"command timed out after {timeout}s and was killed", is_error=True)
+    text = out.decode("utf-8", errors="replace")[: cfg.max_output_chars] or "(no output)"
+    meta = {
+        "exit_code": proc.returncode,
+        "sandbox": cfg.sandbox_distro,
+        "network": cfg.sandbox_network,
+    }
+    if proc.returncode != 0:
+        return ToolOutput(f"exit code {proc.returncode}\n{text}", is_error=True, metadata=meta)
+    return ToolOutput(text, metadata=meta)

@@ -109,6 +109,17 @@ class WebFetch(Tool):
         )
 
 
+def _domain_ok(url: str, allowed: list[str], blocked: list[str]) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+
+    def under(domain: str) -> bool:
+        return host == domain or host.endswith("." + domain)
+
+    if any(under(d) for d in blocked):
+        return False
+    return not allowed or any(under(d) for d in allowed)
+
+
 @register_tool
 class WebSearch(Tool):
     name = "web_search"
@@ -123,6 +134,12 @@ class WebSearch(Tool):
             "query": {"type": "string"},
             "max_results": {"type": "integer", "description": "1 to 10, default 5"},
             "news": {"type": "boolean", "description": "search recent news"},
+            "allowed_domains": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "only results from these domains (and their subdomains)",
+            },
+            "blocked_domains": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["query"],
     }
@@ -143,13 +160,22 @@ class WebSearch(Tool):
             tavily_api_key=os.environ.get("PRAXIS_TAVILY_API_KEY") or None,
         )
         count = max(1, min(int(args.get("max_results") or 5), 10))
+        allowed = [d.lower().lstrip(".") for d in args.get("allowed_domains") or []]
+        blocked = [d.lower().lstrip(".") for d in args.get("blocked_domains") or []]
+        query = str(args["query"])
+        if allowed and len(allowed) <= 3:
+            # Ask the engine for these sites, then filter anyway (engines ignore site: at times).
+            query += " " + " OR ".join(f"site:{d}" for d in allowed)
         try:
             provider = build_search_provider(settings)
             results = await provider.search(
-                str(args["query"]), count, news=bool(args.get("news", False))
+                query,
+                min(count * 3, 20) if allowed or blocked else count,
+                news=bool(args.get("news", False)),
             )
         except SearchProviderError as exc:
             return ToolOutput(f"web search failed: {exc}", is_error=True)
+        results = [r for r in results if _domain_ok(r.url, allowed, blocked)][:count]
         if not results:
             return ToolOutput("no results")
         lines = [

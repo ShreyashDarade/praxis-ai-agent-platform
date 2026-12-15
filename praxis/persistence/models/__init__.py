@@ -17,7 +17,7 @@ from praxis.persistence.models.base import (
     new_uuid,
     utc_now,
 )
-from praxis.persistence.models.capabilities import SkillRecord
+from praxis.persistence.models.capabilities import CustomAgentRecord, SkillRecord
 from praxis.persistence.models.conversations import Conversation, Message
 from praxis.persistence.models.identity import ApiKey, ApprovalRecord, AuditLog, Tenant, User
 from praxis.persistence.models.knowledge import Attachment, GraphEdge, VectorChunk
@@ -33,6 +33,7 @@ from praxis.persistence.models.tasks import (
 __all__ = [
     "ApiKey",
     "ApprovalRecord",
+    "CustomAgentRecord",
     "Attachment",
     "AuditLog",
     "Base",

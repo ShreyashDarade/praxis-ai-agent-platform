@@ -108,5 +108,30 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(encoding.encode(text, disallowed_special=())))
 
 
+IMAGE_TOKENS = 1600  # a typical estimate for one image at up to ~1568px on its long side
+
+
+def _strip_images(value: Any) -> tuple[Any, int]:
+    """The content with base64 image data removed, and how many images there were."""
+    if isinstance(value, list):
+        out, count = [], 0
+        for item in value:
+            stripped, n = _strip_images(item)
+            out.append(stripped)
+            count += n
+        return out, count
+    if isinstance(value, dict):
+        if value.get("type") == "image":
+            return {"type": "image"}, 1
+        out, count = {}, 0
+        for k, v in value.items():
+            stripped, n = _strip_images(v)
+            out[k] = stripped
+            count += n
+        return out, count
+    return value, 0
+
+
 def message_tokens(message: Message) -> int:
-    return estimate_tokens(json.dumps(message.content, default=str))
+    content, images = _strip_images(message.content)
+    return estimate_tokens(json.dumps(content, default=str)) + images * IMAGE_TOKENS

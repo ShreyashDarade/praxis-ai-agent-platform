@@ -1,5 +1,5 @@
 // One typed function per endpoint. Pages call these, never fetch directly.
-import { ApiError, api, buildUrl, credentials } from "./client";
+import { ApiError, api, buildUrl, credentials, isDesktop } from "./client";
 import type * as T from "./types";
 
 export const me = () => api<T.Me>("/me");
@@ -38,6 +38,8 @@ export const sendAlert = (payload: Record<string, T.Json>) =>
 
 /** WebSocket URL for a task's live state; the key travels as a subprotocol. */
 export function taskStreamSocket(id: string): WebSocket {
+  // The desktop app has no network listener for sockets; task pages poll instead.
+  if (isDesktop()) throw new Error("live task stream is not available in the desktop app");
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${proto}//${location.host}/tasks/${encodeURIComponent(id)}/stream`;
   const key = credentials.get();
@@ -95,6 +97,10 @@ export const approveSkill = (name: string, version: number, expected_code_hash?:
   });
 export const listAgents = () => api<{ agents: T.Agent[] }>("/agents");
 export const getAgent = (name: string) => api<T.Agent>(`/agents/${encodeURIComponent(name)}`);
+export const agentSkills = () => api<{ skills: T.AgentSkill[] }>("/agents/skills");
+export const createAgent = (body: T.AgentDraft) => api<T.Agent>("/agents", { method: "POST", body });
+export const updateAgent = (name: string, body: T.AgentDraft) => api<T.Agent>(`/agents/${encodeURIComponent(name)}`, { method: "PUT", body });
+export const deleteAgent = (name: string) => api<{ deleted: string }>(`/agents/${encodeURIComponent(name)}`, { method: "DELETE" });
 
 // dashboards
 export const listDashboards = () => api<{ dashboards: T.DashboardSummary[] }>("/dashboards");
@@ -140,8 +146,8 @@ export const codeCommands = (id: string) => api<{ commands: T.CodeCommand[] }>(c
 export const codeTasks = (id: string) => api<{ tasks: T.CodeTask[] }>(code(`/sessions/${id}/tasks`));
 export const codeTranscript = (id: string) =>
   api<{ messages: { role: string; content: T.Json }[] }>(code(`/sessions/${id}/transcript`));
-export const codeAnswer = (id: string, rid: string, allow: boolean, message = "", remember = false) =>
-  api<{ ok: boolean }>(code(`/sessions/${id}/permissions/${rid}`), { method: "POST", body: { allow, remember, message } });
+export const codeAnswer = (id: string, rid: string, allow: boolean, message = "", remember = false, content: string | null = null) =>
+  api<{ ok: boolean }>(code(`/sessions/${id}/permissions/${rid}`), { method: "POST", body: { allow, remember, message, content } });
 export const codeCancel = (id: string) => api<{ ok: boolean }>(code(`/sessions/${id}/cancel`), { method: "POST" });
 export const codeFiles = (id: string, path = ".") =>
   api<{ path: string; entries: T.CodeFileEntry[] }>(code(`/sessions/${id}/files`), { query: { path } });
@@ -193,3 +199,112 @@ export async function* codeSend(id: string, text: string, signal?: AbortSignal):
     }
   }
 }
+
+// code runtime: phase 3 (rules, MCP, usage, spaces, artifacts, background, triggers, state)
+export const codeState = (id: string) => api<T.CodeState>(code(`/sessions/${id}/state`));
+export const codeAddRule = (id: string, kind: string, rule: string) =>
+  api<T.CodeConfig["permissions"]>(code(`/sessions/${id}/rules`), { method: "POST", body: { kind, rule } });
+export const codeRemoveRule = (id: string, kind: string, rule: string) =>
+  api<T.CodeConfig["permissions"]>(code(`/sessions/${id}/rules`), { method: "DELETE", query: { kind, rule } });
+export const codeMcp = (id: string) => api<{ servers: T.CodeMcpServer[] }>(code(`/sessions/${id}/mcp`));
+export const codeAddMcp = (id: string, body: Record<string, T.Json>) =>
+  api<{ result: string; servers: T.CodeMcpServer[] }>(code(`/sessions/${id}/mcp`), { method: "POST", body, timeoutMs: 60_000 });
+export const codeRemoveMcp = (id: string, name: string) =>
+  api<{ result: string }>(code(`/sessions/${id}/mcp/${encodeURIComponent(name)}`), { method: "DELETE" });
+export const codeReconnectMcp = (id: string, name: string) =>
+  api<{ result: string }>(code(`/sessions/${id}/mcp/${encodeURIComponent(name)}/reconnect`), { method: "POST", timeoutMs: 60_000 });
+export const codeSuggestions = (id: string) => api<{ suggestions: string[] }>(code(`/sessions/${id}/suggestions`), { method: "POST" });
+export const codeSubagent = (id: string, aid: string) => api<T.CodeSubagent>(code(`/sessions/${id}/subagents/${aid}`));
+export const codeStopSubagent = (id: string, aid: string) =>
+  api<{ stopped: boolean }>(code(`/sessions/${id}/subagents/${aid}/stop`), { method: "POST" });
+export const codeMessageSubagent = (id: string, aid: string, text: string) =>
+  api<{ result: string }>(code(`/sessions/${id}/subagents/${aid}/message`), { method: "POST", body: { text } });
+export const codeUsage = () => api<T.CodeUsage>(code("/usage"));
+export const codeSpaces = () => api<{ spaces: T.CodeSpace[] }>(code("/spaces"));
+export const codeCreateSpace = (body: Partial<T.CodeSpace>) => api<T.CodeSpace>(code("/spaces"), { method: "POST", body });
+export const codeUpdateSpace = (sid: string, body: Partial<T.CodeSpace>) =>
+  api<T.CodeSpace>(code(`/spaces/${sid}`), { method: "PATCH", body });
+export const codeDeleteSpace = (sid: string) => api<{ ok: boolean }>(code(`/spaces/${sid}`), { method: "DELETE" });
+export const codeCreateSessionIn = (body: { cwd?: string | null; mode?: string | null; space_id?: string | null }) =>
+  api<T.CodeSession>(code("/sessions"), { method: "POST", body });
+export const codeArtifacts = () => api<{ artifacts: T.CodeArtifact[] }>(code("/artifacts"));
+export const codeArtifact = (aid: string) => api<T.CodeArtifact>(code(`/artifacts/${aid}`));
+export const codeCommentArtifact = (aid: string, text: string) =>
+  api<T.CodeArtifactComment>(code(`/artifacts/${aid}/comments`), { method: "POST", body: { text } });
+export const codeDeleteArtifact = (aid: string) => api<{ ok: boolean }>(code(`/artifacts/${aid}`), { method: "DELETE" });
+export const codeArtifactUrl = (url: string, version?: number) => buildUrl(`/code${url}`, version ? { v: version } : undefined);
+export const codeRegistry = () => api<{ sessions: T.CodeRegistryEntry[] }>(code("/registry"));
+export const codeRespawn = (sid: string) => api<T.CodeSessionSummary>(code(`/sessions/${sid}/respawn`), { method: "POST", timeoutMs: 60_000 });
+export const codeForget = (sid: string) => api<{ ok: boolean }>(code(`/registry/${sid}`), { method: "DELETE" });
+export const codeTriggers = () => api<{ triggers: T.CodeTrigger[] }>(code("/triggers"));
+export const codeCreateTrigger = (body: { name: string; prompt: string; cwd?: string | null; mode?: string | null }) =>
+  api<T.CodeTrigger & { secret: string; webhook: string }>(code("/triggers"), { method: "POST", body });
+export const codeUpdateTrigger = (tid: string, body: Partial<T.CodeTrigger>) =>
+  api<T.CodeTrigger>(code(`/triggers/${tid}`), { method: "PATCH", body });
+export const codeDeleteTrigger = (tid: string) => api<{ ok: boolean }>(code(`/triggers/${tid}`), { method: "DELETE" });
+export const codeRunTrigger = (tid: string) =>
+  api<{ session_id: string; turn_id: string }>(code(`/triggers/${tid}/run`), { method: "POST", timeoutMs: 60_000 });
+export const codeBundle = (sid: string) => api<{ id: string; transcript: string; meta: Record<string, T.Json> }>(code(`/sessions/${sid}/bundle`));
+export const codeImport = (body: { transcript: string; meta: Record<string, T.Json>; cwd?: string | null; keep_id?: string | null }) =>
+  api<T.CodeSessionSummary>(code("/import"), { method: "POST", body });
+export const codeSandbox = (sid: string) => api<T.CodeSandbox>(code(`/sessions/${sid}/sandbox`));
+export const codeSetSandbox = (sid: string, body: Partial<{ sandbox: string; network: string; allowed_domains: string[] }>) =>
+  api<T.CodeSandbox>(code(`/sessions/${sid}/sandbox`), { method: "PATCH", body });
+export type CodeKey = { name: string; env: string; stored: boolean; hint: string | null; in_environment: boolean };
+export type CodeHost = { host: string; user?: string | null; port: number; identity_file?: string | null };
+export type CodeSettings = {
+  model: { provider: string; name: string; base_url: string | null; region?: string | null; project_id?: string | null; effort: string | null; reasoning_effort: string | null; max_budget_usd: number | null; price_input_per_mtok: number | null; price_output_per_mtok: number | null; fast_model: string | null };
+  tools: {
+    computer: { enabled: boolean; max_side: number };
+    android: { enabled: boolean; adb_path: string | null; adb_found: boolean };
+    browser: { enabled: boolean; headless: boolean };
+    chrome: { enabled: boolean; blocked_hosts: string[]; timeout_seconds: number };
+    remote: { hosts: Record<string, CodeHost>; ssh_found: boolean };
+  };
+  keys: CodeKey[];
+  platform_models: { available: boolean; models?: Record<string, string>; defaults?: Record<string, string>; overridden?: string[] };
+  sources: Record<string, string>;
+  file: string | null;
+};
+export const codeSettings = () => api<CodeSettings>(code("/settings"));
+export const codePatchSettings = (patch: Record<string, T.Json>) => api<CodeSettings>(code("/settings"), { method: "PATCH", body: { patch } });
+export const codeSetPlatformModels = (models: Record<string, string>) => api<CodeSettings>(code("/settings/platform-models"), { method: "PUT", body: { models } });
+export const codeSetKey = (name: string, key: string) => api<CodeSettings>(code(`/credentials/${encodeURIComponent(name)}`), { method: "PUT", body: { key } });
+export const codeRemoveKey = (name: string) => api<CodeSettings>(code(`/credentials/${encodeURIComponent(name)}`), { method: "DELETE" });
+export type CodeBrowser = {
+  listening: boolean; error: string | null; enabled: boolean; installed: boolean; registered: string[];
+  extension_id: string; extension_folder: string; active: string | null;
+  browsers: { id: string; browser: string; version: string; connected_at: number; active: boolean }[];
+};
+export const codeBrowser = () => api<CodeBrowser>(code("/browser"));
+export const codeBrowserInstall = () => api<CodeBrowser>(code("/browser/install"), { method: "POST" });
+export const codeBrowserUninstall = () => api<CodeBrowser>(code("/browser/uninstall"), { method: "POST" });
+export const codeBrowserSwitch = (id: string) => api<CodeBrowser>(code(`/browser/switch/${encodeURIComponent(id)}`), { method: "POST" });
+export type CodeEditor = { editors: { name: string; cli: string; installed: boolean }[]; code_cli: string | null; installed: boolean; launch_file: string; launch_ready: boolean; failures?: string[] };
+export const codeEditor = () => api<CodeEditor>(code("/editor"), { timeoutMs: 90_000 });
+export const codeEditorInstall = () => api<CodeEditor>(code("/editor/install"), { method: "POST", timeoutMs: 240_000 });
+export type CodeDictation = { running: boolean; ready: boolean; language: string | null; error: string | null; phrases: { text: string; confidence: number }[]; next: number };
+export const codeDictationStart = () => api<CodeDictation>(code("/dictation/start"), { method: "POST", timeoutMs: 20_000 });
+export const codeDictationPoll = (since: number) => api<CodeDictation>(code(`/dictation?since=${since}`));
+export const codeDictationStop = () => api<CodeDictation>(code("/dictation/stop"), { method: "POST" });
+export type CodeHostEvent = { record: number; at: string | null; event_id: number; rule: string; suspicious: boolean; output: string; image: string; user: string };
+export type CodeHostSensor = { available: boolean; installed: boolean; running: boolean; detail: string | null; error: string | null; events: CodeHostEvent[] };
+export const codeEdrHost = (suspicious = false) => api<CodeHostSensor>(code(`/edr/host?limit=60&suspicious=${suspicious}`), { timeoutMs: 60_000 });
+export type CodeGoogle = { connected: boolean; email: string | null; signin: { status: string; email?: string; error?: string } | null; auth_url?: string };
+export const codeGoogle = () => api<CodeGoogle>(code("/google"));
+export const codeGoogleConnect = (client_id: string, client_secret: string) => api<CodeGoogle>(code("/google/connect"), { method: "POST", body: { client_id, client_secret } });
+export const codeGoogleDisconnect = () => api<CodeGoogle>(code("/google"), { method: "DELETE" });
+export type CodeBuddy = { running: boolean; pin: string | null; advertising: string | null; locked: boolean; pending: { session: string; id: string; tool: string; what: string }[]; decisions: { id: string; verdict: string }[] };
+export const codeBuddy = () => api<CodeBuddy>(code("/buddy"));
+export const codeBuddyStart = () => api<CodeBuddy>(code("/buddy/start"), { method: "POST", timeoutMs: 30_000 });
+export const codeBuddyPageUrl = () => buildUrl("/code/buddy");
+export const codeBuddyStop = () => api<{ running: boolean }>(code("/buddy/stop"), { method: "POST" });
+export const codeEdr = () => api<{ sensors: T.CodeSensor[]; trusted_keys: string[]; revoked: string[] }>(code("/edr"), { timeoutMs: 60_000 });
+export const codeEdrTrust = (key: string) => api<{ fingerprints: string[] }>(code("/edr/trust"), { method: "POST", body: { key }, timeoutMs: 60_000 });
+export const codeEdrRevoke = (fingerprint: string) => api<{ revoked: string[] }>(code("/edr/revoke"), { method: "POST", body: { fingerprint } });
+export const codeEdrInstall = (body: { name: string; bundle: string; signature: string; command: string; files?: Record<string, string> }) =>
+  api<T.CodeSensor>(code("/edr/sensors"), { method: "POST", body, timeoutMs: 300_000 });
+export const codeEdrStart = (name: string) => api<T.CodeSensor>(code(`/edr/sensors/${name}/start`), { method: "POST" });
+export const codeEdrStop = (name: string) => api<{ stopped: boolean }>(code(`/edr/sensors/${name}/stop`), { method: "POST" });
+export const codeEdrRemove = (name: string) => api<{ ok: boolean }>(code(`/edr/sensors/${name}`), { method: "DELETE", timeoutMs: 120_000 });
+export const codeEdrEvents = () => api<{ events: T.CodeEdrEvent[] }>(code("/edr/events"));

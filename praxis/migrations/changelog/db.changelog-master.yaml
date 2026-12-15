@@ -24,3 +24,4 @@ databaseChangeLog:
   - include: { file: changes/0010-relocate-capability-paths.sql, relativeToChangelogFile: true }
   - include: { file: changes/0011-pgqueuer-schema.sql, relativeToChangelogFile: true }
   - include: { file: changes/0012-retire-task-queue.sql, relativeToChangelogFile: true }
+  - include: { file: changes/0013-custom-agents.sql, relativeToChangelogFile: true }

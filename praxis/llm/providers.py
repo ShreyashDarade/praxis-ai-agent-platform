@@ -64,6 +64,8 @@ from typing import Any
 
 ANTHROPIC = "anthropic"
 OPENAI = "openai"
+BEDROCK = "bedrock"  # model ids "bedrock/<bedrock model id>", AWS credentials
+VERTEX = "vertex"  # model ids "vertex/<vertex model id>", Google credentials
 
 # Deliberately above any model's real ceiling: the point is to be
 # refused, so the refusal can be read for the true maximum.
@@ -107,13 +109,18 @@ def provider_for(model: str) -> str:
     place entirely.
     """
     name = model.strip().lower()
+    if name.startswith("bedrock/"):
+        return BEDROCK
+    if name.startswith("vertex/"):
+        return VERTEX
     if name.startswith("claude-"):
         return ANTHROPIC
     if name.startswith(_OPENAI_PREFIXES):
         return OPENAI
     raise UnknownProviderError(
         f"no provider is registered for model '{model}'; ids beginning 'claude-' route to "
-        f"Anthropic and {list(_OPENAI_PREFIXES)} to OpenAI"
+        f"Anthropic, {list(_OPENAI_PREFIXES)} to OpenAI, 'bedrock/' to AWS Bedrock and "
+        "'vertex/' to Google Vertex AI"
     )
 
 
@@ -149,6 +156,15 @@ async def complete(
     models.
     """
     which = provider_for(model)
+    if which in (BEDROCK, VERTEX):
+        # Same Messages API; cloud ids need an explicit cap (no ceiling probing there).
+        return await _anthropic_call(
+            model.split("/", 1)[1],
+            prompt,
+            max_tokens or 8192,
+            client=_cloud_client(which),
+            **kwargs,
+        )
     if which == ANTHROPIC:
         return await _complete_anthropic(model, prompt, max_tokens=max_tokens, **kwargs)
     return await _complete_openai(model, prompt, max_tokens=max_tokens, **kwargs)
@@ -184,12 +200,32 @@ async def _complete_anthropic(
     return result
 
 
-async def _anthropic_call(model: str, prompt: str, max_tokens: int, **kwargs: Any) -> Completion:
+def _cloud_client(which: str):
+    import anthropic
+
+    env = os.environ
+    if which == BEDROCK:
+        region = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
+        if not region:
+            raise UnknownProviderError("Bedrock models need AWS_REGION (and AWS credentials)")
+        return anthropic.AsyncAnthropicBedrock(aws_region=region)
+    region, project = env.get("CLOUD_ML_REGION"), env.get("ANTHROPIC_VERTEX_PROJECT_ID")
+    if not region or not project:
+        raise UnknownProviderError(
+            "Vertex models need CLOUD_ML_REGION and ANTHROPIC_VERTEX_PROJECT_ID "
+            "(and Google credentials)"
+        )
+    return anthropic.AsyncAnthropicVertex(region=region, project_id=project)
+
+
+async def _anthropic_call(
+    model: str, prompt: str, max_tokens: int, *, client: Any = None, **kwargs: Any
+) -> Completion:
     """One streamed Anthropic call. See the module docstring on why
     every call is streamed rather than only the large ones."""
     import anthropic
 
-    client = anthropic.AsyncAnthropic()
+    client = client or anthropic.AsyncAnthropic()
     async with client.messages.stream(
         model=model,
         max_tokens=max_tokens,

@@ -1,6 +1,6 @@
 // Chat model of a code session: transcript blocks and live server-sent events
 // reduced into display items. Pure functions, no React.
-import type { CodeEvent, CodeQuestion, Json } from "@/api/types";
+import type { CodeEvent, CodeFinding, CodeProposal, CodeQuestion, Json } from "@/api/types";
 import { modeLabel } from "./shared";
 
 // ------------------------------------------------------------------ chat model
@@ -12,6 +12,14 @@ export interface ToolItem { kind: "tool"; key: string; id: string; name: string;
 export interface PermissionItem {
   kind: "permission"; key: string; id: string; tool: string; description: string; reason: string; plan: boolean;
   questions?: CodeQuestion[]; answers?: Record<string, string>; outcome?: "allowed" | "denied";
+  proposal?: CodeProposal;
+}
+/** Things the agent hands the user directly (messages, files, findings, artifacts, workflow). */
+export type CardKind = "message" | "file" | "findings" | "artifact" | "workflow" | "goal" | "agent_message" | "ended" | "auto";
+export interface CardItem {
+  kind: "card"; key: string; card: CardKind; at: number;
+  title?: string; text?: string; level?: string; path?: string; size?: number; url?: string; id?: string;
+  version?: number; findings?: CodeFinding[]; phases?: string[]; status?: string; agents?: number;
 }
 export interface SubagentItem {
   kind: "subagent"; key: string; id: string; description: string; readOnly: boolean;
@@ -20,7 +28,7 @@ export interface SubagentItem {
 export interface OutputItem { kind: "output"; key: string; text: string }
 export interface NoteItem { kind: "note"; key: string; tone: Tone; text: string }
 export interface SummaryItem { kind: "summary"; key: string; text: string }
-export type Item = UserItem | AssistantItem | ToolItem | PermissionItem | SubagentItem | OutputItem | NoteItem | SummaryItem;
+export type Item = UserItem | AssistantItem | ToolItem | PermissionItem | SubagentItem | OutputItem | NoteItem | SummaryItem | CardItem;
 
 /** Questions in the shape the runtime sends (ask_user_question), or undefined. */
 export function parseQuestions(v: Json | undefined): CodeQuestion[] | undefined {
@@ -113,6 +121,7 @@ export function applyEvent(items: Item[], ev: CodeEvent, key: string): Item[] {
       return [...closeStreaming(items), {
         kind: "permission", key, id: str(d.id), tool: str(d.tool), description: str(d.description), reason: str(d.reason), plan: d.kind === "plan",
         questions: d.kind === "question" ? parseQuestions(d.questions) : undefined,
+        proposal: isObj(d.proposal) ? { path: str(d.proposal.path), before: str(d.proposal.before), after: str(d.proposal.after) } : undefined,
       }];
     case "permission_result": {
       const id = str(d.id);
@@ -133,6 +142,35 @@ export function applyEvent(items: Item[], ev: CodeEvent, key: string): Item[] {
         lastTool: str(d.last_tool) || i.lastTool,
         status: ev.kind === "subagent_end" ? str(d.status) || "completed" : i.status,
         report: ev.kind === "subagent_end" ? str(d.report) : i.report,
+      } : i));
+    }
+    case "user_message":
+      return [...closeStreaming(items), { kind: "card", key, card: "message", at: Date.now(), text: str(d.message), level: str(d.level) }];
+    case "user_file":
+      return [...items, { kind: "card", key, card: "file", at: Date.now(), path: str(d.path), size: num(d.size), text: str(d.caption) }];
+    case "findings":
+      return [...items, { kind: "card", key, card: "findings", at: Date.now(), findings: Array.isArray(d.findings) ? (d.findings.filter(isObj) as unknown as CodeFinding[]) : [] }];
+    case "artifact":
+      return [...items, { kind: "card", key, card: "artifact", at: Date.now(), id: str(d.id), title: str(d.title), url: str(d.url), version: num(d.version) }];
+    case "goal_set":
+      return [...items, { kind: "card", key, card: "goal", at: Date.now(), text: str(d.goal), status: str(d.status) }];
+    case "agent_message":
+      return [...items, { kind: "card", key, card: "agent_message", at: Date.now(), title: str(d.name), text: str(d.text) }];
+    case "conversation_ended":
+      return [...closeStreaming(items), { kind: "card", key, card: "ended", at: Date.now(), text: str(d.reason) }];
+    case "auto_mode_decision":
+      return [...items, { kind: "card", key, card: "auto", at: Date.now(), title: str(d.tool), status: str(d.verdict), text: str(d.reason) }];
+    case "workflow_start":
+      return [...items, { kind: "card", key, card: "workflow", at: Date.now(), id: str(d.run_id), title: str(d.name), phases: [], status: "running", agents: 0 }];
+    case "workflow_phase":
+    case "workflow_agent":
+    case "workflow_end": {
+      const id = str(d.run_id);
+      return items.map((i) => (i.kind === "card" && i.card === "workflow" && i.id === id ? {
+        ...i,
+        phases: ev.kind === "workflow_phase" ? [...(i.phases ?? []), str(d.title)] : i.phases,
+        agents: ev.kind === "workflow_agent" ? (i.agents ?? 0) + 1 : ev.kind === "workflow_end" ? num(d.agents) : i.agents,
+        status: ev.kind === "workflow_end" ? str(d.status) : i.status,
       } : i));
     }
     case "session_renamed":

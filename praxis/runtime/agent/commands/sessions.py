@@ -212,7 +212,7 @@ async def btw_cmd(agent, args):
     digest = "\n".join(
         f"{m.role}: {m.text()[:800]}" for m in recent if isinstance(m, Message) and m.text().strip()
     )
-    reply = await agent.model.complete(
+    reply = await agent.side_complete(
         ModelRequest(
             system=(
                 "Answer the user's side question briefly, using the recent conversation as "
@@ -222,23 +222,41 @@ async def btw_cmd(agent, args):
             max_tokens=800,
         )
     )
-    s.usage.add(reply.usage)
     text = "".join(b.get("text", "") for b in reply.blocks if b.get("type") == "text").strip()
     return CommandResult(text or "(no answer)")
 
 
-@command("usage", "token use and estimated cost for this session")
+@command("usage", "token use and cost: this session, today and the last 7 days")
 async def usage_cmd(agent, args):
     s = agent.session
     u = s.usage
+    ledger = agent.usage_ledger
+    day, week = ledger.totals(86_400), ledger.totals(7 * 86_400)
+
+    def money(v):
+        return f" (${v:.4f})" if v is not None else ""
+
     lines = [
         f"model: {s.settings.model.provider} / {s.settings.model.name}",
-        f"input tokens:  {u.input_tokens:,}",
-        f"output tokens: {u.output_tokens:,}",
+        f"this session: {u.input_tokens:,} in / {u.output_tokens:,} out",
+        f"today:        {day['tokens']:,} tokens in {day['calls']} calls{money(day['usd'])}",
+        f"last 7 days:  {week['tokens']:,} tokens in {week['calls']} calls{money(week['usd'])}",
     ]
-    budget = getattr(s.settings.model, "max_budget_usd", None)
-    if budget:
-        lines.append(f"budget: ${budget}")
+    cfg = s.settings.usage
+    limits = [
+        f"{name} {value}"
+        for name, value in (
+            ("daily tokens", cfg.daily_token_limit),
+            ("weekly tokens", cfg.weekly_token_limit),
+            ("daily $", cfg.daily_usd_limit),
+            ("weekly $", cfg.weekly_usd_limit),
+        )
+        if value
+    ]
+    if limits:
+        lines.append("limits: " + ", ".join(limits))
+    if s.settings.model.max_budget_usd:
+        lines.append(f"session dollar budget: ${s.settings.model.max_budget_usd}")
     subs = s.services.get("subagents") or []
     if subs:
         lines.append(f"subagents run: {len(subs)} (their tokens are included above)")
@@ -281,4 +299,88 @@ async def agents_cmd(agent, args):
     if not subs:
         return CommandResult("no subagents yet; the model starts them with the agent tool")
     lines = [f"{a['id']}  {a['status']:<9} {a['tools']:>3} tools  {a['description']}" for a in subs]
+    return CommandResult("\n".join(lines))
+
+
+@command("goal", "show or set the session goal: /goal [text] | /goal done")
+async def goal_cmd(agent, args):
+    s = agent.session
+    goal = s.services.get("goal")
+    text = args.strip()
+    if not text:
+        if not goal:
+            return CommandResult("no goal set; /goal <text> sets one")
+        crit = "".join(f"\n  - {c}" for c in goal.get("criteria", []))
+        return CommandResult(f"goal ({goal['status']}): {goal['goal']}{crit}")
+    if text in ("done", "achieved", "clear", "abandon"):
+        if goal:
+            goal["status"] = "achieved" if text in ("done", "achieved") else "abandoned"
+            s.emit("goal_set", **goal)
+        return CommandResult(f"goal marked {goal['status'] if goal else 'cleared'}")
+    s.services["goal"] = {
+        "goal": text,
+        "criteria": [],
+        "status": "active",
+        "set_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    s.emit("goal_set", **s.services["goal"])
+    return CommandResult(f"goal set: {text}")
+
+
+@command("feedback", "review feedback drafts: /feedback | add <text> | clear")
+async def feedback_cmd(agent, args):
+    path = Path(agent.session.home) / "feedback.jsonl"
+    text = args.strip()
+    if text.startswith("add "):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        row = {
+            "summary": text[4:],
+            "details": "",
+            "category": "other",
+            "session": agent.session.id,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "status": "draft",
+        }
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+        return CommandResult("feedback drafted")
+    if text == "clear":
+        path.unlink(missing_ok=True)
+        return CommandResult("feedback drafts cleared")
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    except OSError:
+        rows = []
+    if not rows:
+        return CommandResult("no feedback drafts. Drafts stay on this machine; nothing is sent.")
+    return CommandResult("\n".join(f"[{r['category']}] {r['at']} {r['summary']}" for r in rows))
+
+
+@command("findings", "list review findings reported in this session")
+async def findings_cmd(agent, args):
+    rows = agent.session.services.get("findings") or []
+    if not rows:
+        return CommandResult("no findings reported")
+    return CommandResult(
+        "\n".join(
+            f"{f.get('severity', '-'):<12} {f['file']}:{f.get('line', '?')}  {f['summary']}"
+            for f in rows
+        )
+    )
+
+
+@command("workflows", "list workflow files and recent workflow runs")
+async def workflows_cmd(agent, args):
+    s = agent.session
+    files = sorted((s.cwd / ".praxis" / "workflows").glob("*.py"))
+    runs_dir = Path(s.directory) / "workflows"
+    runs = sorted(runs_dir.glob("wf_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    lines = ["files: " + (", ".join(f.stem for f in files) or "none (.praxis/workflows/*.py)")]
+    for path in runs[:10]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        state = "failed" if data.get("error") else "ok"
+        lines.append(f"{data['run_id']}  {state:<6} {data['agents']} agent(s)  {data['seconds']}s")
     return CommandResult("\n".join(lines))

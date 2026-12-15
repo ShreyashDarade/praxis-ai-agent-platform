@@ -1,0 +1,8 @@
+{
+  "name": {
+    "message": "Praxis for Chrome"
+  },
+  "description": {
+    "message": "ローカルの Praxis エージェントが、あなたの承認のもとで専用のタブグループ内のページを読み取り、操作できるようにします。"
+  }
+}

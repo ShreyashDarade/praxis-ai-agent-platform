@@ -116,6 +116,19 @@ class PermissionEngine:
             "bypass_allowed": self._allow_bypass,
         }
 
+    def add_rule(self, kind: str, rule: str) -> None:
+        """Adds an allow / ask / deny rule for this session (validated first)."""
+        parsed = Rule.parse(rule)
+        target = {"allow": self._allow, "ask": self._ask, "deny": self._deny}[kind]
+        if str(parsed) not in {str(r) for r in target}:
+            target.append(parsed)
+
+    def remove_rule(self, kind: str, rule: str) -> bool:
+        target = {"allow": self._allow, "ask": self._ask, "deny": self._deny}[kind]
+        before = len(target)
+        target[:] = [r for r in target if str(r) != rule]
+        return len(target) != before
+
     def forget_session_approvals(self) -> int:
         count = len(self._session_allow)
         self._session_allow.clear()

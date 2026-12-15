@@ -138,10 +138,36 @@ class ToolSet:
                 continue
             if name == "praxis_platform" and not settings.platform.base_url:
                 continue
+            if name == "computer" and not cfg.computer.enabled:
+                continue
+            if name == "android" and not cfg.android.enabled:
+                continue
+            if name == "remote_exec" and not cfg.remote.hosts:
+                continue
+            if name.startswith("chrome_") and not cfg.chrome.enabled:
+                continue
+            if name == "google_workspace":
+                from praxis.runtime.tools.builtin.workspace import connected
+
+                if not connected(settings.home):
+                    continue
             self._tools[name] = cls()
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
+
+    def add(self, tool: Tool) -> bool:
+        """Adds a tool built at runtime (an MCP server's tool); never replaces one."""
+        if tool.name in self._tools:
+            return False
+        self._tools[tool.name] = tool
+        return True
+
+    def remove_prefix(self, prefix: str) -> int:
+        names = [n for n in self._tools if n.startswith(prefix)]
+        for n in names:
+            del self._tools[n]
+        return len(names)
 
     def names(self) -> list[str]:
         return sorted(self._tools)

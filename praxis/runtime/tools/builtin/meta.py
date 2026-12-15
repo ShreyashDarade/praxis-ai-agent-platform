@@ -75,6 +75,9 @@ class SkillTool(Tool):
         except Exception as exc:  # noqa: BLE001 - SkillError: cycle or missing dependency
             return ToolOutput(str(exc), is_error=True)
         parts = [s.render(args.get("args", "") if s.name == args["name"] else "") for s in chain]
+        expand = ctx.services.get("expand_skill_shell")
+        if expand is not None:
+            parts = [await expand(p) for p in parts]
         if len(chain) > 1:
             parts.insert(0, "Loaded with its dependencies: " + " -> ".join(s.name for s in chain))
         return ToolOutput("\n\n---\n\n".join(parts))

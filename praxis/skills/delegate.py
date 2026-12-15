@@ -236,13 +236,18 @@ class DelegateToSpecialistSkill(Skill):
         # depend on who called first.
         discover_agents()
         discover_skills()
+        from praxis.agents.custom import load_agent
+
         try:
             agent = get_agent(agent_name)
         except KeyError:
+            # A specialist this tenant defined in the console (Build > Agents).
+            agent = await load_agent(tenant_id, agent_name)
+        if agent is None:
             raise KeyError(
                 f"no specialist named '{agent_name}'; registered specialists are "
                 f"{sorted(m.name for m in all_manifests())}"
-            ) from None
+            )
 
         manifest = agent.manifest
 

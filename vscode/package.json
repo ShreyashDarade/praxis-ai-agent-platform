@@ -1,0 +1,218 @@
+{
+  "name": "praxis-code",
+  "displayName": "Praxis Code",
+  "description": "Work with your local Praxis agent from VS Code: chat, review its edits hunk by hunk, and fix problems.",
+  "version": "1.1.0",
+  "publisher": "praxis",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "praxis",
+          "title": "Praxis",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "praxis": [
+        {
+          "type": "webview",
+          "id": "praxis.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "praxis.newSession",
+        "title": "New session",
+        "category": "Praxis",
+        "icon": "$(add)"
+      },
+      {
+        "command": "praxis.focus",
+        "title": "Focus chat",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.addSelection",
+        "title": "Add selection to chat",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.fixProblem",
+        "title": "Fix with Praxis",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.acceptDiff",
+        "title": "Accept change",
+        "category": "Praxis",
+        "icon": "$(check)"
+      },
+      {
+        "command": "praxis.rejectDiff",
+        "title": "Reject change",
+        "category": "Praxis",
+        "icon": "$(close)"
+      },
+      {
+        "command": "praxis.cancel",
+        "title": "Stop the agent",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.showLogs",
+        "title": "Show logs",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.resolveMergeConflicts",
+        "title": "Resolve merge conflicts with Praxis",
+        "category": "Praxis"
+      },
+      {
+        "command": "praxis.addCellToChat",
+        "title": "Add cell to Praxis chat",
+        "category": "Praxis",
+        "icon": "$(comment-discussion)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "praxis.focus",
+        "key": "ctrl+escape",
+        "mac": "cmd+escape"
+      },
+      {
+        "command": "praxis.newSession",
+        "key": "ctrl+shift+escape",
+        "mac": "cmd+shift+escape"
+      },
+      {
+        "command": "praxis.addSelection",
+        "key": "alt+k",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "praxis.acceptDiff",
+        "key": "ctrl+alt+enter",
+        "when": "praxis.diffOpen"
+      },
+      {
+        "command": "praxis.rejectDiff",
+        "key": "ctrl+alt+backspace",
+        "when": "praxis.diffOpen"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "praxis.acceptDiff",
+          "when": "praxis.diffOpen",
+          "group": "navigation@1"
+        },
+        {
+          "command": "praxis.rejectDiff",
+          "when": "praxis.diffOpen",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "praxis.addSelection",
+          "when": "editorHasSelection",
+          "group": "praxis@1"
+        },
+        {
+          "command": "praxis.resolveMergeConflicts",
+          "when": "resourceScheme == file",
+          "group": "praxis@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "praxis.newSession",
+          "when": "view == praxis.chat",
+          "group": "navigation"
+        }
+      ],
+      "notebook/cell/title": [
+        {
+          "command": "praxis.addCellToChat",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Praxis",
+      "properties": {
+        "praxis.command": {
+          "type": "string",
+          "default": "praxis",
+          "description": "The Praxis executable (or python)."
+        },
+        "praxis.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "code",
+            "serve",
+            "--stdio"
+          ],
+          "description": "Arguments that start the stdio server."
+        },
+        "praxis.environmentVariables": {
+          "type": "object",
+          "default": {},
+          "description": "Extra environment variables for the Praxis process."
+        },
+        "praxis.initialPermissionMode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan"
+          ],
+          "default": "default",
+          "description": "How a new session asks before acting."
+        },
+        "praxis.attachSelection": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the current selection with each message."
+        },
+        "praxis.autoOpenDiff": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open proposed edits in a diff editor as soon as they arrive."
+        },
+        "praxis.useCtrlEnterToSend": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send with Ctrl+Enter; Enter adds a new line."
+        },
+        "praxis.showFixActions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Offer 'Fix with Praxis' on problems."
+        }
+      }
+    }
+  }
+}

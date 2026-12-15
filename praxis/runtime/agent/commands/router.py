@@ -87,7 +87,10 @@ class CommandRouter:
         from praxis.runtime.agent.commands import (  # noqa: F401
             automation,
             core,
+            devops,
             engineering,
+            extras,
+            integrations,
             plugins,
             sessions,
             workspace,
@@ -115,8 +118,8 @@ class CommandRouter:
             return await builtin.handler(self.agent, args)
         custom = self.markdown.get(name)
         if custom:
-            return CommandResult(prompt=custom.render(args))
+            return CommandResult(prompt=await self.agent.expand_skill_shell(custom.render(args)))
         skill = self.agent.session.skills.get(name)
         if skill:
-            return CommandResult(prompt=skill.render(args))
+            return CommandResult(prompt=await self.agent.expand_skill_shell(skill.render(args)))
         return CommandResult(f"unknown command /{name}. Type /help to list commands.")

@@ -112,4 +112,8 @@ $("cmd").onkeydown = async ev => {
   catch (e) { $("out").textContent += "error: " + e.message + "\n"; } $("out").scrollTop = 1e9;
 };
 $("tasks").onclick = async () => { if (!sid) return; const t = await api("GET", `/v1/sessions/${sid}/tasks`); $("out").textContent += (t.tasks.map(x => `${x.id} ${x.status} ${x.command}`).join("\n") || "no background tasks") + "\n"; };
-</script></body></html>
+</script><script>
+// Remote-control links carry the token in the URL fragment (#token=...), never sent to servers.
+(() => { const m = location.hash.match(/token=([^&]+)/); if (m) { const el = document.getElementById("token"); if (el) el.value = decodeURIComponent(m[1]); history.replaceState(null, "", location.pathname); } })();
+</script>
+</body></html>

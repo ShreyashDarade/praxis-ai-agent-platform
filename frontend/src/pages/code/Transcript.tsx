@@ -3,7 +3,7 @@
 // (edits as diffs, shell commands as a terminal, reads and searches folded).
 import { diffLines } from "diff";
 import {
-  Bot, Check, ChevronRight, CircleDashed, FilePen, FilePlus2, FileSearch, FileText, Globe, Hand, ListTodo,
+  Bookmark, Bot, Check, ChevronRight, CircleDashed, FilePen, FilePlus2, FileSearch, FileText, Globe, Hand, ListTodo,
   Loader2, MessageCircleQuestion, Search, SquareTerminal, Trash2, Wrench, X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -13,6 +13,8 @@ import { errorMessage } from "@/api/client";
 import { codeAnswer } from "@/api/endpoints";
 import type { Json } from "@/api/types";
 import { Button, TextField } from "@/components/ui";
+import { CardView } from "./Cards";
+import { HunkReview, PlanReview } from "./HunkReview";
 import { type Item, type Obj, type PermissionItem, type SubagentItem, type ToolItem, isObj, str } from "./model";
 
 const OUTPUT_LIMIT = 4000;
@@ -125,11 +127,12 @@ export function PermissionPrompt({ sessionId, item, active }: { sessionId: strin
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const answer = async (allow: boolean, remember: boolean, which: string) => {
+  const [applied, setApplied] = useState<string | null>(null);
+  const answer = async (allow: boolean, remember: boolean, which: string, content: string | null = null, message?: string) => {
     setBusy(which);
     setError(null);
     try {
-      await codeAnswer(sessionId, item.id, allow, note.trim(), remember);
+      await codeAnswer(sessionId, item.id, allow, message ?? note.trim(), remember, content);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -154,11 +157,18 @@ export function PermissionPrompt({ sessionId, item, active }: { sessionId: strin
   return (
     <div className={`permission ${item.outcome ?? (open ? "open" : "closed")}`} role="group" aria-label={item.plan ? "Plan approval" : "Permission request"}>
       <div className="row"><Hand size={16} aria-hidden /><strong>{item.plan ? "Approve this plan?" : "Do you want to allow this?"}</strong></div>
-      {item.plan ? <Markdown text={item.description} /> : <p className="small mono-line">{item.description}</p>}
+      {item.plan && open ? (
+        <PlanReview plan={item.description} disabled={busy !== null}
+          onApprove={() => answer(true, false, "yes")} onReject={(fb) => answer(false, false, "no", null, fb)} />
+      ) : item.plan ? <Markdown text={item.description} /> : <p className="small mono-line">{item.description}</p>}
       {item.reason && <p className="meta">{item.reason}</p>}
+      {item.proposal && open && (
+        <HunkReview proposal={item.proposal} disabled={busy !== null}
+          onSubmit={(content, summary) => { setApplied(summary); void answer(true, false, "yes", content); }} />
+      )}
       {item.outcome ? (
-        <p className={`small ${item.outcome === "allowed" ? "ok-text" : "bad-text"}`}>{item.outcome === "allowed" ? "Allowed" : "Denied"}</p>
-      ) : open ? (
+        <p className={`small ${item.outcome === "allowed" ? "ok-text" : "bad-text"}`}>{item.outcome === "allowed" ? `Allowed${applied ? ` (${applied})` : ""}` : "Denied"}</p>
+      ) : open && item.plan ? null : open ? (
         <>
           <ol className="choices">
             <li><Button size="sm" variant="primary" busy={busy === "yes"} onClick={() => answer(true, false, "yes")}>{item.plan ? "Approve plan" : "Allow this action"}</Button><kbd>1</kbd></li>
@@ -261,13 +271,34 @@ export function SubagentCard({ item }: { item: SubagentItem }) {
   );
 }
 
-export function TranscriptItem({ item, sessionId, running }: { item: Item; sessionId: string; running: boolean }) {
+const CARD_TOOLS = new Set([
+  "send_user_message", "send_user_file", "set_goal", "report_findings", "artifact_create", "artifact_update",
+  "push_notification", "end_conversation",
+]);
+
+export function TranscriptItem({ item, sessionId, running, at, bookmarked, onBookmark }: {
+  item: Item; sessionId: string; running: boolean; at?: number; bookmarked?: boolean; onBookmark?: () => void;
+}) {
+  const time = at ? <time className="turn-time meta" dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time> : null;
   switch (item.kind) {
     case "user":
-      return <div className="turn-user"><span className="caret" aria-hidden>›</span><span className="user-text">{item.text}</span></div>;
+      return <div className="turn-user" id={`item-${item.key}`}><span className="caret" aria-hidden>›</span><span className="user-text">{item.text}</span>{time}</div>;
     case "assistant":
-      return <div className="turn-assistant"><span className="bullet" aria-hidden>●</span><div className="grow"><Markdown text={item.text} />{item.streaming && <span className="cursor" aria-hidden />}</div></div>;
+      return (
+        <div className="turn-assistant" id={`item-${item.key}`}>
+          <span className="bullet" aria-hidden>●</span>
+          <div className="grow"><Markdown text={item.text} />{item.streaming && <span className="cursor" aria-hidden />}</div>
+          {time}
+          {onBookmark && !item.streaming && (
+            <button type="button" className={`bookmark-btn${bookmarked ? " on" : ""}`} aria-pressed={bookmarked} aria-label={bookmarked ? "Remove bookmark" : "Bookmark this reply"} onClick={onBookmark}>
+              <Bookmark size={13} aria-hidden />
+            </button>
+          )}
+        </div>
+      );
     case "tool":
+      // Tools that hand the user a card show only the card (unless they failed).
+      if (CARD_TOOLS.has(item.name) && !item.isError) return null;
       return <ToolCard item={item} />;
     case "permission":
       return item.questions
@@ -281,5 +312,7 @@ export function TranscriptItem({ item, sessionId, running }: { item: Item; sessi
       return <div className={`turn-note ${item.tone}`}>{item.tone === "bad" ? <X size={14} aria-hidden /> : null}{item.text}</div>;
     case "summary":
       return <div className="turn-summary">{item.text}</div>;
+    case "card":
+      return <CardView item={item} sessionId={sessionId} />;
   }
 }

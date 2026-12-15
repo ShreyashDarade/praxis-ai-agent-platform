@@ -1,0 +1,351 @@
+// Settings for this machine: which model answers, the provider keys (kept encrypted with
+// Windows DPAPI), and the tools that reach outside the workspace.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { errorMessage } from "@/api/client";
+import { codeGoogle, codeGoogleConnect, codeGoogleDisconnect, type CodeHost, type CodeSettings, codeBrowser, codeBrowserInstall, codeEditor, codeEditorInstall, codeBrowserSwitch, codeBrowserUninstall, codePatchSettings, codeRemoveKey, codeSetKey, codeSetPlatformModels, codeSettings } from "@/api/endpoints";
+import type { Json } from "@/api/types";
+import { useToast } from "@/components/toast";
+import { Button, CopyButton, ErrorNotice, Notice, PageHeader, SelectField, Skeleton, TextArea, TextField } from "@/components/ui";
+import { CodeSubNav } from "./Workspace";
+import { CodeGate } from "./shared";
+import "@/styles/pages/code.css";
+
+const KEY_LABELS: Record<string, string> = {
+  openai: "OpenAI", anthropic: "Anthropic", tavily: "Tavily web search", platform: "Praxis platform",
+  aws_access_key_id: "AWS access key ID (Bedrock)", aws_secret_access_key: "AWS secret access key (Bedrock)",
+  google_application_credentials: "Google service account key file path (Vertex AI)",
+};
+
+export default function SettingsPage() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["code", "settings"], queryFn: codeSettings });
+  const put = (data: CodeSettings) => qc.setQueryData(["code", "settings"], data);
+  const fail = (title: string) => (e: unknown) => toast({ tone: "bad", title, detail: errorMessage(e) });
+  const patch = useMutation({ mutationFn: codePatchSettings, onSuccess: (d) => { put(d); toast({ tone: "ok", title: "Settings saved", detail: "New sessions use them." }); }, onError: fail("Settings not saved") });
+  return (
+    <>
+      <PageHeader title="Settings" lead="The model Praxis uses, the keys it signs in with, and the tools that can reach past the workspace. Changes apply to sessions you start from now on." />
+      <CodeSubNav />
+      <CodeGate>
+        {q.isPending ? <Skeleton lines={6} /> : q.isError ? <ErrorNotice error={q.error} title="Could not load settings" /> : (
+          <div className="split-2">
+            <section className="stack">
+              <ModelForm data={q.data} busy={patch.isPending} onSave={(m) => patch.mutate({ model: m })} />
+              <PlatformModelsCard data={q.data} onChange={put} />
+              <KeysCard data={q.data} onChange={put} />
+            </section>
+            <section className="stack">
+              <BrowserCard data={q.data} busy={patch.isPending} onSave={(t) => patch.mutate({ tools: t })} />
+              <EditorCard />
+              <GoogleCard />
+              <ToolsCard data={q.data} busy={patch.isPending} onSave={(t) => patch.mutate({ tools: t })} />
+              <HostsCard data={q.data} busy={patch.isPending} onSave={(hosts) => patch.mutate({ tools: { remote: { hosts } } })} />
+              {q.data.file && <p className="small meta settings-file">Saved to <span className="mono">{q.data.file}</span></p>}
+            </section>
+          </div>
+        )}
+      </CodeGate>
+    </>
+  );
+}
+
+function ModelForm({ data, busy, onSave }: { data: CodeSettings; busy: boolean; onSave: (m: Record<string, Json>) => void }) {
+  const [m, setM] = useState({ provider: "", name: "", base_url: "", effort: "", budget: "", region: "", project: "" });
+  useEffect(() => {
+    setM({ provider: data.model.provider, name: data.model.name, base_url: data.model.base_url ?? "", effort: data.model.effort ?? "", budget: data.model.max_budget_usd?.toString() ?? "", region: data.model.region ?? "", project: data.model.project_id ?? "" });
+  }, [data.model]);
+  const cloud = m.provider === "bedrock" || m.provider === "vertex";
+  const budget = m.budget.trim() ? Number(m.budget) : null;
+  const badBudget = budget !== null && !(budget > 0);
+  return (
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); onSave({ provider: m.provider, name: m.name.trim(), base_url: m.base_url.trim() || null, effort: m.effort || null, max_budget_usd: budget, region: cloud ? m.region.trim() || null : null, project_id: m.provider === "vertex" ? m.project.trim() || null : null }); }}>
+      <h2 className="card-title">Model</h2>
+      <p className="small meta">For Code sessions and the VS Code extension.</p>
+      <SelectField label="Provider" value={m.provider} onChange={(e) => setM({ ...m, provider: e.target.value })}
+        options={[
+          { value: "openai", label: "OpenAI" }, { value: "anthropic", label: "Anthropic" },
+          { value: "bedrock", label: "Claude on AWS Bedrock" }, { value: "vertex", label: "Claude on Google Vertex AI" },
+          ...(["openai", "anthropic", "bedrock", "vertex"].includes(data.model.provider) ? [] : [{ value: data.model.provider, label: data.model.provider }]),
+        ]} />
+      <TextField label="Model name" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} required
+        hint={m.provider === "bedrock" ? "The Bedrock model ID, for example anthropic.claude-sonnet-5-v1:0" : m.provider === "vertex" ? "The Vertex model ID, for example claude-sonnet-5@20260101" : undefined} />
+      {cloud && (
+        <div className="row" style={{ gap: 8 }}>
+          <TextField label="Region" value={m.region} onChange={(e) => setM({ ...m, region: e.target.value })} placeholder={m.provider === "bedrock" ? "us-east-1" : "us-east5"} />
+          {m.provider === "vertex" && <TextField label="Google Cloud project" value={m.project} onChange={(e) => setM({ ...m, project: e.target.value })} />}
+        </div>
+      )}
+      {cloud && <p className="small meta">{m.provider === "bedrock" ? "Uses your AWS credentials: the keys below, or your AWS profile." : "Uses Google credentials: the key file below, or gcloud application default credentials."}</p>}
+      <TextField label="Base URL" hint="Only for a gateway or a local server. Leave empty for the provider's own API." value={m.base_url} onChange={(e) => setM({ ...m, base_url: e.target.value })} />
+      <SelectField label="Thinking effort" value={m.effort} onChange={(e) => setM({ ...m, effort: e.target.value })}
+        options={[{ value: "", label: "Model default" }, ...["low", "medium", "high", "xhigh", "max"].map((v) => ({ value: v, label: v }))]} />
+      <TextField label="Spending cap (USD)" hint="Praxis stops calling the model once estimated spend reaches this." inputMode="decimal" value={m.budget} error={badBudget ? "Enter an amount above zero, or leave it empty." : undefined} onChange={(e) => setM({ ...m, budget: e.target.value })} />
+      <div><Button type="submit" size="sm" variant="primary" busy={busy} disabled={!m.name.trim() || badBudget}>Save model</Button></div>
+    </form>
+  );
+}
+
+function KeysCard({ data, onChange }: { data: CodeSettings; onChange: (d: CodeSettings) => void }) {
+  const toast = useToast();
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const save = useMutation({
+    mutationFn: ({ name, key }: { name: string; key: string }) => codeSetKey(name, key),
+    onSuccess: (d, v) => { onChange(d); setDraft((x) => ({ ...x, [v.name]: "" })); toast({ tone: "ok", title: `${KEY_LABELS[v.name] ?? v.name} key saved` }); },
+    onError: (e) => toast({ tone: "bad", title: "Key not saved", detail: errorMessage(e) }),
+  });
+  const remove = useMutation({ mutationFn: codeRemoveKey, onSuccess: onChange });
+  return (
+    <section className="card stack" aria-labelledby="keys-h">
+      <h2 className="card-title" id="keys-h">Provider keys</h2>
+      <p className="small meta">Keys are encrypted for your Windows account and never shown again after you save them.</p>
+      {data.keys.map((k) => (
+        <form key={k.name} className="key-row" onSubmit={(e) => { e.preventDefault(); save.mutate({ name: k.name, key: draft[k.name] ?? "" }); }}>
+          <TextField type="password" autoComplete="off" label={KEY_LABELS[k.name] ?? k.name}
+            hint={k.stored ? `Saved (${k.hint})` : k.in_environment ? `Set by the ${k.env} environment variable` : "Not set"}
+            value={draft[k.name] ?? ""} onChange={(e) => setDraft({ ...draft, [k.name]: e.target.value })} placeholder={k.stored ? "Paste a new key to replace it" : "Paste key"} />
+          <div className="row" style={{ gap: 6 }}>
+            <Button size="sm" type="submit" disabled={!(draft[k.name] ?? "").trim()} busy={save.isPending && save.variables?.name === k.name}>Save key</Button>
+            {k.stored && <Button size="sm" variant="quiet" onClick={() => remove.mutate(k.name)}>Remove</Button>}
+          </div>
+        </form>
+      ))}
+    </section>
+  );
+}
+
+function ToolsCard({ data, busy, onSave }: { data: CodeSettings; busy: boolean; onSave: (t: Record<string, Json>) => void }) {
+  const t = data.tools;
+  const [adb, setAdb] = useState(t.android.adb_path ?? "");
+  useEffect(() => setAdb(t.android.adb_path ?? ""), [t.android.adb_path]);
+  const toggle = (section: string, enabled: boolean) => onSave({ [section]: { enabled } });
+  return (
+    <section className="card stack" aria-labelledby="tools-h">
+      <h2 className="card-title" id="tools-h">Tools beyond the workspace</h2>
+      <p className="small meta">Each of these asks before every action unless you allow it with a rule.</p>
+      <label className="check"><input type="checkbox" checked={t.computer.enabled} disabled={busy} onChange={(e) => toggle("computer", e.target.checked)} />
+        Computer use: screenshots, mouse and keyboard on this PC</label>
+      <label className="check"><input type="checkbox" checked={t.browser.enabled} disabled={busy} onChange={(e) => toggle("browser", e.target.checked)} />
+        Built-in browser (Playwright)</label>
+      <label className="check"><input type="checkbox" checked={t.android.enabled} disabled={busy} onChange={(e) => toggle("android", e.target.checked)} />
+        Android device over adb</label>
+      {t.android.enabled && !t.android.adb_found && (
+        <Notice tone="warn" title="adb was not found">Install Android SDK platform-tools and add adb to PATH, or give its full path here.</Notice>
+      )}
+      {t.android.enabled && (
+        <form className="row" style={{ gap: 8, alignItems: "end" }} onSubmit={(e) => { e.preventDefault(); onSave({ android: { adb_path: adb.trim() || null } }); }}>
+          <TextField label="adb path" value={adb} onChange={(e) => setAdb(e.target.value)} placeholder="C:\\Android\\platform-tools\\adb.exe" />
+          <Button size="sm" type="submit" busy={busy}>Save path</Button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function HostsCard({ data, busy, onSave }: { data: CodeSettings; busy: boolean; onSave: (hosts: Record<string, Json>) => void }) {
+  const hosts = data.tools.remote.hosts;
+  const empty = { name: "", host: "", user: "", port: "22", identity_file: "" };
+  const [d, setD] = useState(empty);
+  const clean = (h: CodeHost): Record<string, Json> => ({ host: h.host, port: h.port, ...(h.user ? { user: h.user } : {}), ...(h.identity_file ? { identity_file: h.identity_file } : {}) });
+  const all = (): Record<string, Json> => Object.fromEntries(Object.entries(hosts).map(([k, h]) => [k, clean(h)]));
+  const port = Number(d.port);
+  const valid = /^[\w.-]+$/.test(d.name) && d.host.trim() && port > 0 && port < 65536;
+  return (
+    <section className="card stack" aria-labelledby="hosts-h">
+      <h2 className="card-title" id="hosts-h">SSH hosts</h2>
+      <p className="small meta">The agent can run commands and copy files only on hosts listed here. Sign-in uses SSH keys; Praxis never asks for passwords.</p>
+      {!data.tools.remote.ssh_found && <Notice tone="warn" title="OpenSSH client not found">Turn it on in Windows Settings, under Optional features.</Notice>}
+      {Object.keys(hosts).length === 0 ? <p className="meta small">No hosts yet.</p> : (
+        <ul className="plain-list stack" style={{ gap: 6 }}>
+          {Object.entries(hosts).map(([name, h]) => (
+            <li key={name} className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+              <span><strong>{name}</strong> <span className="mono small meta">{h.user ? `${h.user}@` : ""}{h.host}:{h.port}</span></span>
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => { const next = all(); delete next[name]; onSave(next); }}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="stack" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); onSave({ ...all(), [d.name]: clean({ host: d.host.trim(), user: d.user.trim() || null, port, identity_file: d.identity_file.trim() || null }) }); setD(empty); }}>
+        <div className="row" style={{ gap: 8 }}>
+          <TextField label="Name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="build-box" />
+          <TextField label="Host" value={d.host} onChange={(e) => setD({ ...d, host: e.target.value })} placeholder="10.0.0.12" />
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <TextField label="User" value={d.user} onChange={(e) => setD({ ...d, user: e.target.value })} />
+          <TextField label="Port" inputMode="numeric" value={d.port} onChange={(e) => setD({ ...d, port: e.target.value })} />
+        </div>
+        <TextField label="Key file" value={d.identity_file} onChange={(e) => setD({ ...d, identity_file: e.target.value })} placeholder="~/.ssh/id_ed25519" />
+        <div><Button size="sm" type="submit" busy={busy} disabled={!valid}>Add host</Button></div>
+      </form>
+    </section>
+  );
+}
+
+function BrowserCard({ data, busy, onSave }: { data: CodeSettings; busy: boolean; onSave: (t: Record<string, Json>) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const b = useQuery({ queryKey: ["code", "browser"], queryFn: codeBrowser, refetchInterval: 3000 });
+  const done = (d: unknown) => { qc.setQueryData(["code", "browser"], d); qc.invalidateQueries({ queryKey: ["code", "settings"] }); };
+  const connect = useMutation({ mutationFn: codeBrowserInstall, onSuccess: (d) => { done(d); toast({ tone: "ok", title: "Browser bridge installed" }); }, onError: (e) => toast({ tone: "bad", title: "Bridge not installed", detail: errorMessage(e) }) });
+  const disconnect = useMutation({ mutationFn: codeBrowserUninstall, onSuccess: done });
+  const pick = useMutation({ mutationFn: codeBrowserSwitch, onSuccess: done });
+  const [blocked, setBlocked] = useState(data.tools.chrome.blocked_hosts.join("\n"));
+  useEffect(() => setBlocked(data.tools.chrome.blocked_hosts.join("\n")), [data.tools.chrome.blocked_hosts]);
+  const st = b.data;
+  return (
+    <section className="card stack" aria-labelledby="browser-h">
+      <h2 className="card-title" id="browser-h">Your browser</h2>
+      <p className="small meta">Praxis can read and use pages in Chrome or Edge through its extension. It works only in a green Praxis tab group, never in your other tabs, and you can stop it from the page or the side panel.</p>
+      {!st ? <Skeleton lines={2} /> : !st.installed ? (
+        <div><Button size="sm" variant="primary" busy={connect.isPending} onClick={() => connect.mutate()}>Connect browser</Button></div>
+      ) : (
+        <>
+          {st.browsers.length > 0 ? (
+            <ul className="plain-list stack" style={{ gap: 6 }} aria-label="Connected browsers">
+              {st.browsers.map((br) => (
+                <li key={br.id} className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+                  <span><span className="status-dot ok" aria-hidden="true" /> <strong>{br.browser === "edge" ? "Edge" : br.browser === "brave" ? "Brave" : "Chrome"}</strong> <span className="meta small">extension {br.version}</span></span>
+                  {br.active ? <span className="badge">In use</span> : <Button size="sm" variant="quiet" onClick={() => pick.mutate(br.id)}>Use this browser</Button>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ol className="small stack setup-steps" style={{ gap: 4 }}>
+              <li>Open <span className="mono">chrome://extensions</span> (or <span className="mono">edge://extensions</span>) and turn on Developer mode.</li>
+              <li>Choose Load unpacked and pick this folder: <span className="mono setup-path">{st.extension_folder}</span> <CopyButton text={st.extension_folder} label="Copy folder" /></li>
+              <li>Keep Praxis open. The extension connects by itself within a few seconds.</li>
+            </ol>
+          )}
+          {st.error && <Notice tone="bad" title="The bridge could not start">{st.error}</Notice>}
+          <form className="stack" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); onSave({ chrome: { blocked_hosts: blocked.split(/[\s,]+/).map((h) => h.trim()).filter(Boolean) } }); }}>
+            <TextArea label="Sites Praxis may not use" hint="One per line. Covers subdomains too." rows={3} value={blocked} onChange={(e) => setBlocked(e.target.value)} placeholder="bank.example" />
+            <div className="row" style={{ gap: 8 }}>
+              <Button size="sm" type="submit" busy={busy}>Save sites</Button>
+              <Button size="sm" variant="quiet" busy={disconnect.isPending} onClick={() => disconnect.mutate()}>Disconnect browser</Button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
+  );
+}
+
+function EditorCard() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["code", "editor"], queryFn: codeEditor, staleTime: 30_000 });
+  const install = useMutation({
+    mutationFn: codeEditorInstall,
+    onSuccess: (d) => { qc.setQueryData(["code", "editor"], d); toast({ tone: "ok", title: "Editor extension installed", detail: d.failures?.length ? `Some editors failed: ${d.failures.join("; ")}` : "Open your editor and choose the Praxis icon in the activity bar." }); },
+    onError: (e) => toast({ tone: "bad", title: "Extension not installed", detail: errorMessage(e) }),
+  });
+  return (
+    <section className="card stack" aria-labelledby="editor-h">
+      <h2 className="card-title" id="editor-h">Code editors</h2>
+      <p className="small meta">Chat with Praxis inside VS Code, Cursor, Antigravity or Windsurf, review each edit as a diff, and send problems to it with Fix with Praxis. The editor uses this app's model, keys and settings.</p>
+      {q.isPending ? <Skeleton lines={1} /> : q.isError ? <ErrorNotice error={q.error} title="Could not check your editors" /> : q.data.editors.length === 0 ? (
+        <Notice tone="warn" title="No editor found">Install VS Code (or Cursor, Antigravity or Windsurf), then come back to this page.</Notice>
+      ) : (
+        <>
+          <ul className="plain-list stack" style={{ gap: 6 }} aria-label="Editors on this computer">
+            {q.data.editors.map((e) => (
+              <li key={e.name} className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+                <strong>{e.name}</strong>
+                <span className={e.installed ? "badge" : "meta small"}>{e.installed ? "Installed" : "Not installed"}</span>
+              </li>
+            ))}
+          </ul>
+          <div>
+            <Button size="sm" variant={q.data.installed ? "quiet" : "primary"} busy={install.isPending} onClick={() => install.mutate()}>
+              {q.data.installed ? "Update in all editors" : "Install in all editors"}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+const PURPOSE_LABELS: Record<string, string> = {
+  planning: "Planning tasks", answering: "Writing answers", diagnosis: "Diagnosing problems",
+  routing: "Routing (quick choices)", code_synthesis: "Writing new skills", vision: "Reading images",
+};
+
+function PlatformModelsCard({ data, onChange }: { data: CodeSettings; onChange: (d: CodeSettings) => void }) {
+  const toast = useToast();
+  // An older server has no platform models: show nothing rather than fail.
+  const pm = data.platform_models ?? { available: false };
+  const [models, setModels] = useState<Record<string, string>>(pm.models ?? {});
+  useEffect(() => setModels(pm.models ?? {}), [pm.models]);
+  const save = useMutation({
+    mutationFn: (m: Record<string, string>) => codeSetPlatformModels(m),
+    onSuccess: (d) => { onChange(d); toast({ tone: "ok", title: "Platform models saved", detail: "Tasks, conversations and agents use them now." }); },
+    onError: (e) => toast({ tone: "bad", title: "Models not saved", detail: errorMessage(e) }),
+  });
+  if (!pm.available) return null;
+  const same = () => setModels(Object.fromEntries(Object.keys(models).map((k) => [k, data.model.name])));
+  return (
+    <form className="card stack" aria-labelledby="pm-h" onSubmit={(e) => { e.preventDefault(); save.mutate(models); }}>
+      <h2 className="card-title" id="pm-h">Models for tasks and agents</h2>
+      <p className="small meta">Tasks, conversations and agents choose a model for each kind of work. Each model needs its provider's key below: gpt- and o3 names use OpenAI, claude- uses Anthropic, bedrock/&lt;model id&gt; uses AWS Bedrock and vertex/&lt;model id&gt; uses Google Vertex AI.</p>
+      {Object.keys(models).map((purpose) => (
+        <TextField key={purpose} label={PURPOSE_LABELS[purpose] ?? purpose} value={models[purpose]} spellCheck={false}
+          hint={pm.defaults && models[purpose] !== pm.defaults[purpose] ? `Default: ${pm.defaults[purpose]}` : undefined}
+          onChange={(e) => setModels({ ...models, [purpose]: e.target.value })} />
+      ))}
+      <div className="row" style={{ gap: 8 }}>
+        <Button size="sm" variant="primary" type="submit" busy={save.isPending}>Save models</Button>
+        <Button size="sm" variant="quiet" onClick={same}>Use {data.model.name} for all</Button>
+        <Button size="sm" variant="quiet" onClick={() => pm.defaults && setModels({ ...pm.defaults })}>Reset to defaults</Button>
+      </div>
+    </form>
+  );
+}
+
+function GoogleCard() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [waiting, setWaiting] = useState(false);
+  const q = useQuery({ queryKey: ["code", "google"], queryFn: codeGoogle, refetchInterval: waiting ? 2000 : false });
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  useEffect(() => {
+    const st = q.data?.signin?.status;
+    if (waiting && st && st !== "waiting") {
+      setWaiting(false);
+      if (st === "connected") toast({ tone: "ok", title: "Google connected", detail: q.data?.email ?? undefined });
+      else toast({ tone: "bad", title: "Google sign-in did not finish", detail: q.data?.signin?.error });
+    }
+  }, [q.data, waiting, toast]);
+  const connect = useMutation({
+    mutationFn: () => codeGoogleConnect(id, secret),
+    onSuccess: (d) => { setWaiting(true); setLink(d.auth_url ?? null); setSecret(""); },
+    onError: (e) => toast({ tone: "bad", title: "Could not start Google sign-in", detail: errorMessage(e) }),
+  });
+  const disconnect = useMutation({ mutationFn: codeGoogleDisconnect, onSuccess: (d) => qc.setQueryData(["code", "google"], d) });
+  return (
+    <section className="card stack" aria-labelledby="google-h">
+      <h2 className="card-title" id="google-h">Google Workspace</h2>
+      <p className="small meta">Lets the agent search and read Gmail, save drafts (never send), read and add Calendar events, search Drive, and read or write Docs and Sheets, with your approval for each action.</p>
+      {q.isPending ? <Skeleton lines={1} /> : q.data?.connected ? (
+        <div className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+          <span className="small"><span className="status-dot ok" aria-hidden="true" /> Connected{q.data.email ? ` as ${q.data.email}` : ""}</span>
+          <Button size="sm" variant="quiet" busy={disconnect.isPending} onClick={() => disconnect.mutate()}>Disconnect Google</Button>
+        </div>
+      ) : (
+        <form className="stack" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); connect.mutate(); }}>
+          <p className="small meta">Use your own OAuth client: in Google Cloud Console create an OAuth client of type Desktop app, and enable the Gmail, Calendar, Drive, Docs and Sheets APIs.</p>
+          <TextField label="OAuth client ID" value={id} onChange={(e) => setId(e.target.value)} placeholder="123-abc.apps.googleusercontent.com" spellCheck={false} />
+          <TextField label="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <div className="row" style={{ gap: 8 }}>
+            <Button size="sm" variant="primary" type="submit" busy={connect.isPending || waiting} disabled={!id.trim() || !secret.trim()}>Connect Google</Button>
+            {waiting && <span className="small meta">Finish signing in in your browser.</span>}
+          </div>
+          {waiting && link && <p className="small">If no browser opened, <a href={link} target="_blank" rel="noreferrer">open Google sign-in</a>.</p>}
+        </form>
+      )}
+    </section>
+  );
+}
