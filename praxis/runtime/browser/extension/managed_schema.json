@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "blockedUrlPatterns": {
+      "title": "Blocked URL patterns",
+      "description": "Pages Praxis may not read or act on. * matches anything, e.g. https://*.bank.example/*",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -715,9 +715,13 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
                     plan_kwargs["refuted_claims"] = verdicts
             if self._planner_accepts_synthesis_flag:
                 plan_kwargs["synthesis_available"] = self._capability_factory is not None
+            from praxis.agents.custom import with_custom_agents
+
             steps = await self._planner.plan(
                 intent_text,
-                visible_skills(self._skills.all_skills(), mode),
+                await with_custom_agents(
+                    visible_skills(self._skills.all_skills(), mode), principal.tenant_id
+                ),
                 **plan_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 - a planning failure fails the task

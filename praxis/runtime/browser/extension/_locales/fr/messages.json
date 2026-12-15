@@ -1,0 +1,8 @@
+{
+  "name": {
+    "message": "Praxis for Chrome"
+  },
+  "description": {
+    "message": "Permet à votre agent Praxis local de lire et d'utiliser des pages dans son propre groupe d'onglets, avec votre accord."
+  }
+}

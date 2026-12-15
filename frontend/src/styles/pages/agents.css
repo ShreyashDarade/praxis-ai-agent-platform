@@ -11,3 +11,19 @@
 .agent-budget > div { display: grid; gap: 2px; min-width: 0; }
 .agent-budget dt { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
 .agent-budget dd { margin: 0; font-size: var(--fs-dense); line-height: var(--lh-dense); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Your agents vs built in, and the agent editor. */
+.section-title { font-size: var(--fs-h3, 1.25rem); line-height: 1.3; margin: 0; }
+.agent-form { display: grid; gap: var(--s4); }
+.agent-skills { border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--s3) var(--s4); margin: 0; }
+.agent-skills legend { padding: 0 var(--s2); font-size: var(--fs-dense); font-weight: 500; }
+.agent-skills ul { display: grid; gap: var(--s1); }
+.agent-skill { align-items: flex-start; min-height: 0; padding-block: var(--s1); }
+.agent-skill > span { display: grid; gap: 2px; }
+.agent-skill-note { display: block; }
+.agent-skill input:disabled + span { opacity: 0.6; }
+.agent-budget-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
+@media (max-width: 640px) { .agent-budget-fields { grid-template-columns: 1fr; } }
+/* Keep agent names whole: badges move to the next line instead of the name breaking mid-word. */
+.agent-card .card-head { flex-wrap: wrap; row-gap: var(--s1); }
+.agent-card .agent-name { overflow-wrap: break-word; }

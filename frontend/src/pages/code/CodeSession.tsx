@@ -2,13 +2,13 @@
 // the streamed transcript and prompt in the middle, todos / files / tasks on
 // the right, and a status strip with model, mode, context and tokens.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eye, EyeOff, GitFork, Pencil, Plus, Trash2 } from "lucide-react";
+import { Clock, Download, Eye, EyeOff, Flag, FolderInput, GitFork, Pencil, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { ApiError, errorMessage } from "@/api/client";
 import {
   codeCancel, codeCreateSession, codeDeleteSession, codeExport, codeFork, codePatchSession, codeSend, codeSession,
-  codeSessionList, codeTranscript,
+  codeRegistry, codeRespawn, codeSessionList, codeState, codeSuggestions, codeTasks, codeTranscript, codeUsage,
 } from "@/api/endpoints";
 import type { CodeTodo } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
@@ -17,6 +17,8 @@ import { Button, Dialog, ErrorNotice, Notice, PageHeader, Skeleton } from "@/com
 import { Composer, MODE_CYCLE } from "./Composer";
 import { type Item, type NoteItem, type UserItem, applyEvent, closeStreaming, fromTranscript, isObj, num, str } from "./model";
 import { CODE_MODES, CodeGate, detailOf } from "./shared";
+import { useDesktopNotifications } from "./Cards";
+import { detectUrls, useBookmarks } from "./Panels";
 import { type SideTab, SidePanel } from "./SidePanel";
 import { TranscriptItem } from "./Transcript";
 import "@/styles/pages/code.css";
@@ -43,17 +45,39 @@ function SessionsRail({ current }: { current: string }) {
     mutationFn: () => codeCreateSession({}),
     onSuccess: (s) => { qc.invalidateQueries({ queryKey: ["code", "sessions"] }); navigate(`/code/${s.id}`); },
   });
+  const registry = useQuery({ queryKey: ["code", "registry"], queryFn: codeRegistry, refetchInterval: 20_000 });
+  const reopen = useMutation({
+    mutationFn: (sid: string) => codeRespawn(sid),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["code"] }); navigate(`/code/${r.id}`); },
+  });
+  const [groups, setGroups] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("praxis.sessionGroups") ?? "{}"); } catch { return {}; }
+  });
+  const setGroup = (sid: string, group: string) => {
+    const next = { ...groups, [sid]: group.trim() };
+    if (!group.trim()) delete next[sid];
+    setGroups(next);
+    localStorage.setItem("praxis.sessionGroups", JSON.stringify(next));
+  };
   const needle = filter.trim().toLowerCase();
   const sessions = (list.data?.sessions ?? []).filter((s) => !needle || s.title.toLowerCase().includes(needle) || s.id.includes(needle));
+  const grouped = new Map<string, typeof sessions>();
+  for (const s of sessions) {
+    const g = groups[s.id] ?? "";
+    grouped.set(g, [...(grouped.get(g) ?? []), s]);
+  }
+  const closed = (registry.data?.sessions ?? []).filter((r) => r.status === "stopped").slice(0, 8);
   return (
     <nav className="code-sessions" aria-label="Code sessions">
       <Button size="sm" variant="primary" icon={<Plus size={14} aria-hidden />} busy={create.isPending} onClick={() => create.mutate()}>New session</Button>
       {create.isError && <p className="small bad-text">{errorMessage(create.error)}</p>}
       <input className="input session-search" type="search" placeholder="Search sessions" aria-label="Search sessions" value={filter} onChange={(e) => setFilter(e.target.value)} />
-      <div className="rail-label" style={{ paddingLeft: 0, marginTop: 8 }}>Sessions</div>
+      {[...grouped.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b))).map(([group, members]) => (
+      <details key={group || "_"} className="session-group" open>
+      <summary className="rail-label" style={{ paddingLeft: 0, marginTop: 8 }}>{group || "Sessions"} <span className="meta">{members.length}</span></summary>
       <ul className="plain-list">
-        {sessions.map((s) => (
-          <li key={s.id}>
+        {members.map((s) => (
+          <li key={s.id} className="session-item">
             <NavLink to={`/code/${s.id}`} className="session-link" aria-current={s.id === current ? "page" : undefined} title={s.id}>
               <span className="session-title truncate">{s.title}</span>
               <span className="session-meta">
@@ -62,10 +86,31 @@ function SessionsRail({ current }: { current: string }) {
                 <span className="meta">{s.messages} msg</span>
               </span>
             </NavLink>
+            <button type="button" className="session-group-btn" aria-label={`Move ${s.title} to a group`} title="Move to group"
+              onClick={() => { const g = window.prompt("Group name (empty to ungroup)", groups[s.id] ?? ""); if (g !== null) setGroup(s.id, g); }}>
+              <FolderInput size={12} aria-hidden />
+            </button>
           </li>
         ))}
-        {list.isSuccess && !sessions.length && <li className="meta small">{needle ? "No session matches." : "No sessions yet."}</li>}
       </ul>
+      </details>
+      ))}
+      {list.isSuccess && !sessions.length && <p className="meta small">{needle ? "No session matches." : "No sessions yet."}</p>}
+      {closed.length > 0 && (
+        <details className="session-group">
+          <summary className="rail-label" style={{ paddingLeft: 0, marginTop: 8 }}>Recently closed <span className="meta">{closed.length}</span></summary>
+          <ul className="plain-list">
+            {closed.map((r) => (
+              <li key={r.id} className="session-item">
+                <span className="session-link static"><span className="session-title truncate">{r.title || r.id}</span></span>
+                <button type="button" className="session-group-btn" aria-label={`Reopen ${r.title || r.id}`} title="Reopen" onClick={() => reopen.mutate(r.id)}>
+                  <RotateCcw size={12} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <Link className="meta" to="/code" style={{ marginTop: 12 }}>All sessions</Link>
     </nav>
   );
@@ -124,6 +169,16 @@ function Workspace() {
   const [liveTodos, setLiveTodos] = useState<CodeTodo[] | null>(null);
   const [focus, setFocus] = useState(false);
   const [tab, setTab] = useState<SideTab>("todos");
+  const [showTimes, setShowTimes] = useState(() => localStorage.getItem("praxis.showTimes") === "1");
+  const [suggestOn, setSuggestOn] = useState(() => localStorage.getItem("praxis.suggestions") === "1");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [push, setPush] = useState<{ title: string; body: string } | null>(null);
+  useDesktopNotifications(push);
+  const times = useRef(new Map<string, number>());
+  const bookmarks = useBookmarks(sessionId);
+  const stateQ = useQuery({ queryKey: ["code", "state", sessionId], queryFn: () => codeState(sessionId), refetchInterval: 15_000 });
+  const usageQ = useQuery({ queryKey: ["code", "usage"], queryFn: codeUsage, refetchInterval: 30_000 });
+  const tasksQ = useQuery({ queryKey: ["code", "tasks", sessionId], queryFn: () => codeTasks(sessionId), refetchInterval: 15_000 });
   const abortRef = useRef<AbortController | null>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keyRef = useRef(0);
@@ -154,6 +209,7 @@ function Workspace() {
     setComposerError(null);
     setDraft("");
     setTurnUsage({ input: 0, output: 0 });
+    setSuggestions([]);
     const userKey = append({ kind: "user", text });
     let sawEnd = false;
     let sawEvent = false;
@@ -168,6 +224,9 @@ function Workspace() {
         if (ev.kind === "mode_changed" || ev.kind === "session_renamed") qc.invalidateQueries({ queryKey: ["code"] });
         if (ev.kind === "subagent_start") setTab("agents");
         if (ev.kind === "subagent_end") qc.invalidateQueries({ queryKey: ["code", "subagents", sessionId] });
+        if (ev.kind === "push_notification") setPush({ title: str(ev.data?.title), body: str(ev.data?.body) });
+        if (ev.kind === "goal_set" || ev.kind === "findings") qc.invalidateQueries({ queryKey: ["code", "state", sessionId] });
+        if (ev.kind === "artifact") qc.invalidateQueries({ queryKey: ["code", "artifacts"] });
         const key = nextKey();
         setLive((all) => applyEvent(all, ev, key));
       }
@@ -193,6 +252,11 @@ function Workspace() {
       qc.invalidateQueries({ queryKey: ["code", "context", sessionId] });
       qc.invalidateQueries({ queryKey: ["code", "checkpoints", sessionId] });
       qc.invalidateQueries({ queryKey: ["code", "sessions"] });
+      qc.invalidateQueries({ queryKey: ["code", "state", sessionId] });
+      qc.invalidateQueries({ queryKey: ["code", "usage"] });
+      if (localStorage.getItem("praxis.suggestions") === "1" && !text.startsWith("/")) {
+        codeSuggestions(sessionId).then((r) => setSuggestions(r.suggestions)).catch(() => setSuggestions([]));
+      }
     }
   }
 
@@ -307,13 +371,25 @@ function Workspace() {
             </button>
           )}
           <span className="meta" title="Tokens this session">{(s.usage?.input_tokens ?? 0).toLocaleString()} in · {(s.usage?.output_tokens ?? 0).toLocaleString()} out</span>
+          {usageQ.data && (
+            <span className="meta" title={`Last 7 days: ${usageQ.data.week.tokens.toLocaleString()} tokens`}>
+              today {usageQ.data.today.tokens.toLocaleString()} tokens{usageQ.data.today.usd != null ? ` · $${usageQ.data.today.usd.toFixed(2)}` : ""}
+            </span>
+          )}
         </header>
+        {stateQ.data?.goal && stateQ.data.goal.status === "active" && (
+          <button type="button" className="goal-strip" onClick={() => setTab("work")}><Flag size={13} aria-hidden /> {stateQ.data.goal.goal}</button>
+        )}
         <div className="code-actions" role="toolbar" aria-label="Session actions">
           <Button size="sm" variant="quiet" aria-pressed={focus} icon={focus ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />} onClick={() => setFocus((f) => !f)}>
             {focus ? "Show tool calls" : "Focus view"}
           </Button>
           <Button size="sm" variant="quiet" icon={<GitFork size={14} aria-hidden />} busy={fork.isPending} disabled={running || !s.messages} onClick={() => fork.mutate()}>Fork session</Button>
           <Button size="sm" variant="quiet" icon={<Download size={14} aria-hidden />} busy={exportMd.isPending} disabled={!s.messages} onClick={() => exportMd.mutate()}>Export</Button>
+          <Button size="sm" variant="quiet" aria-pressed={showTimes} icon={<Clock size={14} aria-hidden />}
+            onClick={() => { const v = !showTimes; setShowTimes(v); localStorage.setItem("praxis.showTimes", v ? "1" : "0"); }}>Timestamps</Button>
+          <Button size="sm" variant="quiet" aria-pressed={suggestOn} icon={<Sparkles size={14} aria-hidden />}
+            onClick={() => { const v = !suggestOn; setSuggestOn(v); localStorage.setItem("praxis.suggestions", v ? "1" : "0"); if (!v) setSuggestions([]); }}>Suggestions</Button>
           <span className="spacer" />
           <Button size="sm" variant="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={() => setConfirmDelete(true)}>Delete session</Button>
         </div>
@@ -341,7 +417,21 @@ function Workspace() {
             </div>
           )}
           {focus && toolCount > 0 && <div className="turn-summary">Focus view: {toolCount} tool call{toolCount === 1 ? "" : "s"} hidden</div>}
-          {shown.map((item) => <TranscriptItem key={item.key} item={item} sessionId={sessionId} running={running} />)}
+          {shown.map((item) => {
+            if (!item.key.startsWith("h") && !times.current.has(item.key)) times.current.set(item.key, Date.now());
+            const text = item.kind === "assistant" ? item.text : "";
+            return (
+              <TranscriptItem key={item.key} item={item} sessionId={sessionId} running={running}
+                at={showTimes ? times.current.get(item.key) : undefined}
+                bookmarked={bookmarks.has(item.key)}
+                onBookmark={item.kind === "assistant" ? () => bookmarks.toggle(item.key, text) : undefined} />
+            );
+          })}
+          {!running && suggestions.length > 0 && (
+            <div className="suggestions" role="group" aria-label="Suggested next prompts">
+              {suggestions.map((t) => <button key={t} type="button" className="chip" onClick={() => void send(t)}>{t}</button>)}
+            </div>
+          )}
           {running && (
             <div className="working" role="status">
               <span className="spinner" aria-hidden /> Working…
@@ -363,7 +453,13 @@ function Workspace() {
           onCycleMode={cycleMode}
         />
       </section>
-      <SidePanel sessionId={sessionId} cwd={s.cwd} todos={todos} running={running} tab={tab} setTab={setTab} onRewound={onRewound} />
+      <SidePanel sessionId={sessionId} cwd={s.cwd} todos={todos} running={running} tab={tab} setTab={setTab} onRewound={onRewound}
+        previewUrls={detectUrls([
+          ...items.flatMap((i) => (i.kind === "tool" && i.output ? [i.output] : [])),
+          ...(tasksQ.data?.tasks ?? []).map((t) => t.command),
+        ])}
+        bookmarks={bookmarks.items}
+        onJump={(key) => { setFocus(false); document.getElementById(`item-${key}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }} />
       {confirmDelete && (
         <Dialog
           open

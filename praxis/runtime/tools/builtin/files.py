@@ -12,6 +12,98 @@ def _read_set(ctx: ToolContext) -> set[str]:
     return ctx.services.setdefault("read_files", set())
 
 
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+IMAGE_MAX_SIDE = 1568  # larger images are scaled down before the model sees them
+PDF_MAX_PAGES = 20
+
+
+def read_image(path, data: bytes) -> ToolOutput:
+    import base64
+    import io
+
+    media = IMAGE_TYPES[path.suffix.lower()]
+    width = height = None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as img:
+            width, height = img.size
+            if max(img.size) > IMAGE_MAX_SIDE:
+                img.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))
+                buf = io.BytesIO()
+                fmt = "PNG" if media in ("image/png", "image/gif") else "JPEG"
+                (img.convert("RGB") if fmt == "JPEG" else img).save(buf, format=fmt)
+                data, media = buf.getvalue(), f"image/{fmt.lower()}"
+                shown = img.size
+            else:
+                shown = (width, height)
+    except Exception:  # noqa: BLE001 - Pillow missing or unreadable: send the bytes as they are
+        shown = None
+    size = f"{width}x{height}" if width else "unknown size"
+    scaled = (
+        f", shown at {shown[0]}x{shown[1]}" if shown and width and shown != (width, height) else ""
+    )
+    return ToolOutput(
+        f"[image {path.name}: {size}{scaled}, {media}]",
+        metadata={
+            "images": [{"media_type": media, "data": base64.b64encode(data).decode("ascii")}],
+            "original_size": [width, height] if width else None,
+            "display_size": list(shown) if shown else None,
+        },
+    )
+
+
+def _page_range(spec: str | None, total: int) -> tuple[int, int]:
+    if not spec:
+        return 1, min(total, PDF_MAX_PAGES)
+    text = str(spec).strip()
+    first, _, last = text.partition("-")
+    start = max(1, int(first))
+    end = int(last) if last else start
+    end = min(end, total, start + PDF_MAX_PAGES - 1)
+    if start > total:
+        raise ToolError(f"page {start} is past the end ({total} pages)")
+    return start, end
+
+
+def read_pdf(path, data: bytes, pages: str | None) -> ToolOutput:
+    import io
+
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return ToolOutput("reading PDFs needs the pypdf package", is_error=True)
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        total = len(reader.pages)
+        start, end = _page_range(pages, total)
+    except (ToolError, ValueError) as exc:
+        return ToolOutput(f"bad page range: {exc}", is_error=True)
+    except Exception as exc:  # noqa: BLE001 - encrypted or broken PDF
+        return ToolOutput(f"could not read the PDF: {exc}", is_error=True)
+    parts = []
+    empty = 0
+    for number in range(start, end + 1):
+        text = (reader.pages[number - 1].extract_text() or "").strip()
+        if not text:
+            empty += 1
+            text = "[no text on this page: it may be a scanned image]"
+        parts.append(f"--- page {number} of {total} ---\n{text}")
+    more = (
+        f"\n\n[{total - end} more page(s): read with pages='{end + 1}-...']" if end < total else ""
+    )
+    return ToolOutput(
+        "\n\n".join(parts) + more,
+        metadata={"pages": [start, end], "total_pages": total, "pages_without_text": empty},
+    )
+
+
 def _looks_binary(data: bytes) -> bool:
     return b"\x00" in data[:8192]
 
@@ -34,7 +126,9 @@ class ReadFile(Tool):
     name = "read_file"
     category = Category.READ
     description = (
-        "Read a text file. Returns numbered lines. Use offset/limit for large files. "
+        "Read a file. Text files return numbered lines (use offset/limit for large files). "
+        "Images (png, jpg, gif, webp) are shown to you as images. PDFs return their text page "
+        "by page (pages: '1-5', at most 20 pages a call). Notebooks return their cells. "
         "Always read a file before editing it."
     )
     input_schema = {
@@ -43,6 +137,7 @@ class ReadFile(Tool):
             "path": {"type": "string", "description": "absolute or relative to the working dir"},
             "offset": {"type": "integer", "description": "1-based first line (default 1)"},
             "limit": {"type": "integer", "description": "maximum lines to return"},
+            "pages": {"type": "string", "description": "PDF page range, e.g. '3' or '1-5'"},
         },
         "required": ["path"],
     }
@@ -72,6 +167,18 @@ class ReadFile(Tool):
         if not data:
             _read_set(ctx).add(str(path))
             return ToolOutput("[empty file]")
+        suffix = path.suffix.lower()
+        if suffix in IMAGE_TYPES:
+            _read_set(ctx).add(str(path))
+            return read_image(path, data)
+        if suffix == ".pdf":
+            _read_set(ctx).add(str(path))
+            return read_pdf(path, data, args.get("pages"))
+        if suffix == ".ipynb":
+            from praxis.runtime.tools.builtin.notebook import NotebookRead
+
+            _read_set(ctx).add(str(path))
+            return await NotebookRead().run({"path": args["path"]}, ctx)
         if _looks_binary(data):
             return ToolOutput(
                 f"{path} looks binary ({len(data):,} bytes); not shown", is_error=True

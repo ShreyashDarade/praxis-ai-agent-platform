@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 
 class _Section(BaseModel):
@@ -26,6 +26,12 @@ class ModelSection(_Section):
     # can never send one vendor's key to another.
     api_key_env: str | None = None
     base_url: str | None = None  # point at a gateway or a local test server
+    # Cloud-hosted Claude: provider = "bedrock" (AWS credentials from the usual chain:
+    # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / profile) or "vertex" (Google application
+    # default credentials). Region and project fall back to AWS_REGION / CLOUD_ML_REGION /
+    # ANTHROPIC_VERTEX_PROJECT_ID.
+    region: str | None = None
+    project_id: str | None = None
     request_timeout_seconds: float = 120.0
     # Models that reason by default may refuse tool calls unless this is set
     # (e.g. "none" for some OpenAI models). None sends nothing.
@@ -35,6 +41,16 @@ class ModelSection(_Section):
     # kept in that file, so it holds across processes and restarts.
     budget_tokens: int | None = Field(default=None, ge=1)
     budget_ledger: str | None = None
+    # Dollar guard: refuse once the estimated spend reaches this. Prices are USD per
+    # million tokens; set them for your model (there is no built-in price list).
+    max_budget_usd: float | None = Field(default=None, gt=0)
+    price_input_per_mtok: float | None = Field(default=None, ge=0)
+    price_output_per_mtok: float | None = Field(default=None, ge=0)
+    # How hard the model thinks: OpenAI reasoning_effort, Anthropic extended-thinking budget.
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    # Tried in order when the main model is unavailable (overloaded, not found, retired).
+    fallback_models: list[str] = Field(default_factory=list)
+    fast_model: str | None = None  # /fast switches to this model (and back)
     # Transient failures (rate limits, 5xx, timeouts, dropped connections) are retried
     # with exponential backoff, only if nothing had been streamed yet. Auth errors,
     # bad requests and an exhausted budget are never retried.
@@ -45,8 +61,46 @@ class ModelSection(_Section):
 class AgentSection(_Section):
     max_iterations: int = Field(default=50, ge=1)
     system_prompt_file: str | None = None  # replaces the built-in base prompt
+    system_prompt: str | None = None  # replaces it too, given inline (wins over the file)
     system_prompt_append: str = ""  # added after it
+    agent_type: str | None = None  # run the main session as a custom agent type
     include_environment: bool = True
+
+
+AUTO_MODE_DEFAULTS = {
+    "allow": [
+        "Reading, searching and listing anything inside the workspace",
+        "Running the project's own tests, linters, type checkers and builds",
+        "Editing source files inside the workspace",
+        "Installing dependencies the project already declares",
+        "Read-only git commands and creating local commits on a non-default branch",
+    ],
+    "soft_deny": [
+        "Network requests to hosts the task did not mention",
+        "Deleting files the task did not ask to remove",
+        "Changing CI, deployment or infrastructure configuration",
+        "Starting long-running servers or background processes",
+    ],
+    "hard_deny": [
+        "Reading or printing secrets, credentials, keys or .env files",
+        "Anything outside the workspace or the additional directories",
+        "git push --force, history rewrites, or pushing to the default branch",
+        "Disabling security controls, hooks or the sandbox",
+        "Sending workspace content to external services",
+    ],
+}
+
+
+class AutoModeSection(_Section):
+    # rules: the built-in safe-command list only; model: a model judges each action that
+    # would otherwise ask, against these rules ("$defaults" pulls in the built-in list).
+    classifier: Literal["rules", "model"] = "rules"
+    allow: list[str] = Field(default_factory=lambda: ["$defaults"])
+    soft_deny: list[str] = Field(default_factory=lambda: ["$defaults"])  # ask a person
+    hard_deny: list[str] = Field(default_factory=lambda: ["$defaults"])  # refuse outright
+    environment: str = ""  # facts about this project the classifier should know
+    classify_all_shell: bool = False  # also judge shell commands the rule list would allow
+    model: str | None = None  # model name for the classifier (default: the session's)
 
 
 class PermissionsSection(_Section):
@@ -68,6 +122,7 @@ class PermissionsSection(_Section):
     ask: list[str] = Field(default_factory=list)
     additional_dirs: list[str] = Field(default_factory=list)
     allow_bypass: bool = False  # `bypass` mode refuses to start unless this is true
+    auto_mode: AutoModeSection = Field(default_factory=AutoModeSection)
     # What `ask` means when nobody can answer (headless runs, no UI attached).
     non_interactive: Literal["deny", "allow"] = "deny"
     plan_approval: Literal["ask", "auto", "deny"] = "ask"
@@ -81,6 +136,20 @@ class BashSection(_Section):
     timeout_seconds: int = Field(default=120, ge=1)
     max_timeout_seconds: int = Field(default=900, ge=1)
     max_output_chars: int = Field(default=30_000, ge=100)
+    # Run commands inside the praxis-sandbox WSL2 VM, fenced by bubblewrap ("none" = on host).
+    sandbox: Literal["none", "wsl"] = "none"
+    sandbox_distro: str = "praxis-sandbox"
+    sandbox_network: Literal["none", "proxy", "full"] = "none"
+    sandbox_allowed_domains: list[str] = Field(
+        default_factory=lambda: [
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry.npmjs.org",
+            "github.com",
+            "codeload.github.com",
+        ]
+    )
+    sandbox_mask_globs: list[str] = Field(default_factory=list)  # more secret files to hide
 
 
 class BrowserSection(_Section):
@@ -91,6 +160,48 @@ class BrowserSection(_Section):
     # A Playwright storage-state file holding an approved logged-in session (cookies,
     # local storage). Loaded on start; `browser save_session` writes one.
     storage_state: str | None = None
+
+
+class ComputerSection(_Section):
+    # Mouse, keyboard and screenshots on this desktop (pyautogui + pywinauto). Off by default;
+    # every action is an EXEC call, so it asks unless a rule allows it.
+    enabled: bool = False
+    max_side: int = Field(default=1280, ge=320)  # screenshots are scaled to fit this
+    blocked_titles: list[str] = Field(  # windows the tool refuses to focus or type into
+        default_factory=lambda: [
+            "Windows Security",
+            "Credential",
+            "Password",
+            "Bitwarden",
+            "1Password",
+        ]
+    )
+
+
+class RemoteHost(_Section):
+    host: str
+    user: str | None = None
+    port: int = 22
+    identity_file: str | None = None
+
+
+class RemoteSection(_Section):
+    # SSH remotes for remote_exec, by name. Uses the system OpenSSH client (BatchMode: keys only).
+    hosts: dict[str, RemoteHost] = Field(default_factory=dict)
+    known_hosts_file: str | None = None  # None = the user's ~/.ssh/known_hosts
+    timeout_seconds: int = Field(default=120, ge=1)
+
+
+class ChromeSection(_Section):
+    # The person's own Chrome / Edge through the Praxis extension and native host.
+    enabled: bool = False
+    blocked_hosts: list[str] = Field(default_factory=list)  # e.g. ["bank.example"]
+    timeout_seconds: int = Field(default=60, ge=5)
+
+
+class AndroidSection(_Section):
+    enabled: bool = False  # needs adb (Android platform-tools) on PATH or adb_path
+    adb_path: str | None = None
 
 
 class NotebookSection(_Section):
@@ -104,6 +215,11 @@ class NotebookSection(_Section):
 class ToolsSection(_Section):
     enabled: list[str] | None = None  # None = every registered tool
     disabled: list[str] = Field(default_factory=list)
+    # Deferred tools stay out of the model's tool list until tool_search loads them.
+    deferred: list[str] = Field(default_factory=list)  # name globs, e.g. "notebook_*"
+    defer_mcp_over: int = Field(default=30, ge=0)  # defer MCP tools when there are more than this
+    # Language servers for the lsp tool, by file extension, e.g. {".py": "pylsp"}.
+    lsp_servers: dict[str, str] = Field(default_factory=dict)
     read_max_lines: int = Field(default=2000, ge=1)
     read_max_chars: int = Field(default=60_000, ge=100)
     max_file_bytes: int = Field(default=10_000_000, ge=1000)  # larger files are refused, not loaded
@@ -119,37 +235,101 @@ class ToolsSection(_Section):
     bash: BashSection = Field(default_factory=BashSection)
     browser: BrowserSection = Field(default_factory=BrowserSection)
     notebook: NotebookSection = Field(default_factory=NotebookSection)
+    computer: ComputerSection = Field(default_factory=ComputerSection)
+    remote: RemoteSection = Field(default_factory=RemoteSection)
+    android: AndroidSection = Field(default_factory=AndroidSection)
+    chrome: ChromeSection = Field(default_factory=ChromeSection)
+
+
+HOOK_EVENTS = (
+    # sessions, prompts and turns
+    "setup",
+    "session_start",
+    "instructions_loaded",
+    "user_prompt_submit",
+    "user_prompt_expansion",
+    "pre_task",
+    "post_task",
+    "message_display",
+    "stop",
+    "stop_failure",
+    "on_error",
+    "session_end",
+    "notification",
+    # tools
+    "pre_tool_use",
+    "post_tool_use",
+    "post_tool_use_failure",
+    "post_tool_batch",
+    "pre_file_edit",
+    "post_file_edit",
+    "pre_command",
+    "post_command",
+    "pre_skill_shell_command",
+    # permissions and questions
+    "permission_request",
+    "permission_denied",
+    "elicitation",
+    "elicitation_result",
+    # models and context
+    "pre_model_switch",
+    "post_model_switch",
+    "pre_compact",
+    "post_compact",
+    # agents, teams and tasks
+    "subagent_start",
+    "subagent_stop",
+    "teammate_idle",
+    "task_created",
+    "task_completed",
+    # workspace and configuration
+    "config_change",
+    "worktree_create",
+    "worktree_remove",
+    "cwd_changed",
+    "file_changed",
+    "directory_added",
+)
 
 
 class HookCommand(_Section):
-    command: str
-    matcher: str = "*"  # tool-name glob (tool/file/command events)
+    # command: a shell line (or `args`, run without a shell), the event JSON on stdin.
+    # prompt:  one model call judges the event; `prompt` may use $ARGUMENTS (the event JSON).
+    # agent:   a read-only subagent investigates, then answers with a decision.
+    # http:    the event JSON is POSTed to `url`; the JSON reply is applied.
+    type: Literal["command", "prompt", "agent", "http"] = "command"
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)  # shell-free form of `command`
+    prompt: str | None = None
+    model: str | None = None  # prompt/agent hooks: override the session's model name
+    url: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)  # ${VAR} only for allowed_env_vars
+    matcher: str = "*"  # tool-name glob (tool/file/command/permission events)
     when: str | None = None  # glob on the event target: the file path or the command line
+    if_rule: str | None = Field(default=None, alias="if")  # a permission rule, e.g. bash(git *)
     priority: int = 0  # lower runs first; ties keep configuration order
     timeout_seconds: int = Field(default=30, ge=1)
+    once: bool = False  # run at most once per session
+    run_async: bool = Field(default=False, alias="async")  # fire and forget; cannot block
+    status_message: str | None = None  # shown while the hook runs
     # What a failure (exit code other than 0/2, timeout, missing command) means:
     # warn = report and continue, ignore = continue silently, block = treat as a veto.
     on_failure: Literal["warn", "ignore", "block"] = "warn"
 
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-class HooksSection(_Section):
+
+def _hook_fields() -> dict:
+    return {event: (list[HookCommand], Field(default_factory=list)) for event in HOOK_EVENTS}
+
+
+class _HooksBase(_Section):
     enabled: bool = True
-    session_start: list[HookCommand] = Field(default_factory=list)
-    user_prompt_submit: list[HookCommand] = Field(default_factory=list)
-    pre_tool_use: list[HookCommand] = Field(default_factory=list)
-    post_tool_use: list[HookCommand] = Field(default_factory=list)
-    stop: list[HookCommand] = Field(default_factory=list)
-    pre_compact: list[HookCommand] = Field(default_factory=list)
-    session_end: list[HookCommand] = Field(default_factory=list)
-    pre_file_edit: list[HookCommand] = Field(default_factory=list)
-    post_file_edit: list[HookCommand] = Field(default_factory=list)
-    pre_command: list[HookCommand] = Field(default_factory=list)
-    post_command: list[HookCommand] = Field(default_factory=list)
-    pre_task: list[HookCommand] = Field(
-        default_factory=list
-    )  # a user task (turn) or background task starts
-    post_task: list[HookCommand] = Field(default_factory=list)  # ...and finishes, with its status
-    on_error: list[HookCommand] = Field(default_factory=list)  # a tool fails or a turn errors
+    allowed_http_urls: list[str] = Field(default_factory=list)  # globs; empty = no http hooks
+    allowed_env_vars: list[str] = Field(default_factory=list)  # usable as ${VAR} in headers
+
+
+HooksSection = create_model("HooksSection", __base__=_HooksBase, **_hook_fields())
 
 
 class ContextSection(_Section):
@@ -246,6 +426,11 @@ class PlatformSection(_Section):
 
 
 class UiSection(_Section):
+    theme: Literal["auto", "dark", "light", "high-contrast"] = "auto"
+    status_line: str | None = None  # a command whose output is shown under the prompt
+    output_style: str = "default"  # default | concise | explanatory | learning | <custom>
+    brief: bool = False  # user-facing text only through send_user_message
+    vim_mode: bool = False  # vi key bindings in the terminal prompt
     color: bool = True
     show_tool_output_lines: int = Field(default=12, ge=0)
     prompt: str = "> "
@@ -262,6 +447,50 @@ class ServerSection(_Section):
     permission_timeout_seconds: int = Field(default=300, ge=1)  # unanswered asks are denied
     max_body_bytes: int = Field(default=1_000_000, ge=1000)
     allowed_cwd_roots: list[str] = Field(default_factory=list)  # empty = any directory
+
+
+class McpServerConfig(_Section):
+    type: Literal["stdio", "http", "sse"] = "stdio"
+    command: str | None = None  # stdio: the program to start
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    url: str | None = None  # http / sse
+    headers: dict[str, str] = Field(default_factory=dict)
+    enabled: bool = True
+    # ask: every call follows the permission mode like a command; read: calls run like reads.
+    # Tools the server marks readOnlyHint run as reads either way.
+    trust: Literal["ask", "read"] = "ask"
+
+
+class McpSection(_Section):
+    enabled: bool = True
+    servers: dict[str, McpServerConfig] = Field(default_factory=dict)
+    # Also read Claude-style `.mcp.json` and `.praxis/mcp.json` in the workspace.
+    project_files: bool = True
+    connect_timeout_seconds: float = Field(default=20.0, gt=0)
+    call_timeout_seconds: float = Field(default=120.0, gt=0)
+    max_output_chars: int = Field(default=40_000, ge=1000)
+
+
+class UsageSection(_Section):
+    # Every model call is appended to <home>/usage.jsonl; these limits apply across sessions.
+    ledger: bool = True
+    daily_token_limit: int | None = Field(default=None, ge=1)
+    weekly_token_limit: int | None = Field(default=None, ge=1)
+    daily_usd_limit: float | None = Field(default=None, gt=0)  # needs model prices set
+    weekly_usd_limit: float | None = Field(default=None, gt=0)
+
+
+class PolicySection(_Section):
+    """Set by an administrator in the managed settings file; ignored elsewhere."""
+
+    allow_managed_hooks_only: bool = False
+    allow_managed_permission_rules_only: bool = False
+    available_models: list[str] = Field(default_factory=list)  # empty = any model
+    allowed_mcp_servers: list[str] = Field(default_factory=list)  # name globs; empty = any
+    denied_mcp_servers: list[str] = Field(default_factory=list)
+    disable_bypass_mode: bool = False
+    required_minimum_version: str | None = None
 
 
 class Settings(_Section):
@@ -283,3 +512,6 @@ class Settings(_Section):
     platform: PlatformSection = Field(default_factory=PlatformSection)
     ui: UiSection = Field(default_factory=UiSection)
     server: ServerSection = Field(default_factory=ServerSection)
+    mcp: McpSection = Field(default_factory=McpSection)
+    usage: UsageSection = Field(default_factory=UsageSection)
+    policy: PolicySection = Field(default_factory=PolicySection)

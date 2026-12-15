@@ -2,9 +2,10 @@
 // session's real slash commands, "@" completes workspace files, Shift+Tab
 // cycles the permission mode, Esc stops a running turn.
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Mic, MicOff, Square } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import { codeCommands, codeFiles } from "@/api/endpoints";
+import { errorMessage, isDesktop } from "@/api/client";
+import { codeCommands, codeDictationPoll, codeDictationStart, codeDictationStop, codeFiles } from "@/api/endpoints";
 import { Button } from "@/components/ui";
 import { modeLabel } from "./shared";
 
@@ -126,7 +127,10 @@ export function Composer({
         {running ? (
           <Button size="sm" variant="danger" icon={<Square size={13} aria-hidden />} busy={stopping} onClick={onStop}>Stop turn</Button>
         ) : (
-          <Button size="sm" variant="primary" icon={<ArrowUp size={15} aria-hidden />} disabled={!draft.trim()} onClick={() => onSend(draft.trim())}>Send message</Button>
+          <>
+            <Dictation onText={(t) => setDraft((draft ? draft + " " : "") + t)} />
+            <Button size="sm" variant="primary" icon={<ArrowUp size={15} aria-hidden />} disabled={!draft.trim()} onClick={() => onSend(draft.trim())}>Send message</Button>
+          </>
         )}
       </div>
       {error && <p className="small bad-text" role="alert">{error}</p>}
@@ -142,5 +146,70 @@ export function Composer({
         <span><kbd>Esc</kbd> stop</span>
       </div>
     </div>
+  );
+}
+
+
+// Voice dictation with the browser's speech recognition (Chrome/Edge/WebView2).
+type Recognition = { start: () => void; stop: () => void; continuous: boolean; interimResults: boolean; lang: string;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null; onend: (() => void) | null };
+
+function Dictation({ onText }: { onText: (text: string) => void }) {
+  const [on, setOn] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const rec = useRef<Recognition | null>(null);
+  const poll = useRef<number | null>(null);
+  const Ctor = (window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }).SpeechRecognition
+    ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition;
+  // The desktop window has no Web Speech recognition: use the core's offline recognizer.
+  const native = isDesktop() || !Ctor;
+  useEffect(() => () => { if (poll.current) window.clearInterval(poll.current); }, []);
+
+  const stopNative = async () => {
+    if (poll.current) window.clearInterval(poll.current);
+    poll.current = null;
+    setOn(false);
+    await codeDictationStop().catch(() => undefined);
+  };
+
+  const toggle = async () => {
+    setProblem(null);
+    if (native) {
+      if (on) { await stopNative(); return; }
+      try {
+        const st = await codeDictationStart();
+        let next = st.next;
+        setOn(true);
+        poll.current = window.setInterval(async () => {
+          const r = await codeDictationPoll(next).catch(() => null);
+          if (!r) return;
+          next = r.next;
+          r.phrases.forEach((p) => onText(p.text));
+          if (!r.running) { if (r.error) setProblem(r.error); stopNative(); }
+        }, 700);
+      } catch (e) {
+        setProblem(errorMessage(e));
+      }
+      return;
+    }
+    if (on) { rec.current?.stop(); return; }
+    const r = new Ctor!();
+    r.continuous = true;
+    r.interimResults = false;
+    r.lang = navigator.language || "en-US";
+    r.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) onText(e.results[i][0].transcript.trim());
+    };
+    r.onend = () => setOn(false);
+    rec.current = r;
+    r.start();
+    setOn(true);
+  };
+  return (
+    <button type="button" className={`btn btn-sm btn-quiet btn-icon dictate${on ? " live" : ""}`} aria-pressed={on}
+      aria-label={problem ? `Dictation unavailable: ${problem}` : on ? "Stop dictation" : "Dictate with your voice"}
+      title={problem ?? undefined} onClick={toggle}>
+      {on ? <MicOff size={15} aria-hidden /> : <Mic size={15} aria-hidden />}
+    </button>
   );
 }

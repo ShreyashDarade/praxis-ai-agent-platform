@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isDesktop } from "@/api/client";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { credentials, onUnauthorized } from "@/api/client";
 import { me as fetchMe } from "@/api/endpoints";
@@ -17,7 +18,8 @@ const AuthCtx = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const [hasKey, setHasKey] = useState(() => Boolean(credentials.get()));
+  // In the desktop app the in-process core signs every request as the local admin.
+  const [hasKey, setHasKey] = useState(() => Boolean(credentials.get()) || isDesktop());
 
   const meQuery = useQuery({ queryKey: ["me"], queryFn: fetchMe, enabled: hasKey, staleTime: 5 * 60_000, retry: false });
 

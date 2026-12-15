@@ -32,17 +32,32 @@ def to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, A
             out.append(entry)
             continue
         text_parts: list[str] = []
+        image_parts: list[dict[str, Any]] = []
         for block in message.content:
             if block.get("type") == "tool_result":
+                content = block.get("content", "")
+                if isinstance(content, list):
+                    text = "".join(c.get("text", "") for c in content if c.get("type") == "text")
+                    for c in content:
+                        if c.get("type") == "image":
+                            src = c.get("source", {})
+                            url = f"data:{src.get('media_type')};base64,{src.get('data')}"
+                            image_parts.append({"type": "image_url", "image_url": {"url": url}})
+                    content = text
                 out.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": block["tool_use_id"],
-                        "content": str(block.get("content", "")),
-                    }
+                    {"role": "tool", "tool_call_id": block["tool_use_id"], "content": str(content)}
                 )
             elif block.get("type") == "text":
                 text_parts.append(block.get("text", ""))
+        if image_parts:
+            # Tool messages are text-only in the Chat Completions API; images follow as a user turn.
+            out.append(
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Images from the tool results above:"}]
+                    + image_parts,
+                }
+            )
         if text_parts:
             out.append({"role": "user", "content": "".join(text_parts)})
     return out
@@ -90,8 +105,15 @@ class OpenAIModel(ModelClient):
         }
         if request.tools:
             params["tools"] = to_openai_tools(request.tools)
-        if self._config.reasoning_effort:
-            params["reasoning_effort"] = self._config.reasoning_effort
+        effort = self._config.reasoning_effort or {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+        }.get(self._config.effort or "")
+        if effort:
+            params["reasoning_effort"] = effort
         if self._config.temperature is not None:
             params["temperature"] = self._config.temperature
 

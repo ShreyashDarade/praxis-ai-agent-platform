@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Code2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { ApiError, errorMessage } from "@/api/client";
 import { codeCreateSession, codeSession, codeSessions } from "@/api/endpoints";
 import type { CodeSession } from "@/api/types";
@@ -10,6 +10,7 @@ import {
 } from "@/components/ui";
 import { CODE_MODES, CodeGate, modeLabel } from "./shared";
 import "@/styles/pages/code.css";
+import { CodeSubNav } from "./Workspace";
 
 // GET /code/v1/sessions returns bare session ids today (SessionManager.list); accept objects too.
 type SessionEntry = string | CodeSession;
@@ -23,6 +24,7 @@ export default function CodeHome() {
         accent="sessions"
         lead="The praxis code runtime: an agent that reads and edits files and runs commands in a server-side workspace, asking you before anything it may not do on its own."
       />
+      <CodeSubNav />
       <CodeGate>
         <div className="split">
           <SessionList />
@@ -82,7 +84,11 @@ function SessionList() {
 function StartSession() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [cwd, setCwd] = useState("");
+  // A praxis://open?path=... link only fills in the folder; nothing starts until you click.
+  const [params] = useSearchParams();
+  const [cwd, setCwd] = useState(params.get("path") ?? "");
+  const startRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (params.get("path")) startRef.current?.focus(); }, [params]);
   const [mode, setMode] = useState("default");
   const [errors, setErrors] = useState<{ cwd?: string; form?: string }>({});
 
@@ -134,7 +140,7 @@ function StartSession() {
         />
         {errors.form && <Notice tone="bad" title="The session did not start">{errors.form}</Notice>}
         <div className="form-actions">
-          <Button type="submit" variant="primary" busy={create.isPending}>Start session</Button>
+          <Button ref={startRef} type="submit" variant="primary" busy={create.isPending}>Start session</Button>
         </div>
       </form>
     </Card>

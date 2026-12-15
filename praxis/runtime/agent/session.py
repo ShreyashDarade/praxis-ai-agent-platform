@@ -124,14 +124,35 @@ class Session:
         events, self.outbox = self.outbox, []
         return events
 
+    def fire_hook(self, event: str, payload: dict[str, Any]) -> None:
+        """Runs a hook event from synchronous code without waiting for it."""
+        if not self.hooks.has(event):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self.hooks.run(event, payload))
+        self.services.setdefault("_hook_tasks", set()).add(task)
+        task.add_done_callback(self.services["_hook_tasks"].discard)
+
     def set_mode(self, mode: str) -> None:
-        if mode != self.permissions.mode:
-            self.previous_mode = self.permissions.mode
+        before = self.permissions.mode
+        if mode != before:
+            self.previous_mode = before
         self.permissions.set_mode(mode)
         self.emit("mode_changed", mode=mode)
+        if mode != before:
+            self.fire_hook(
+                "config_change", {"key": "permissions.mode", "before": before, "after": mode}
+            )
 
     def switch_cwd(self, path: Path) -> None:
+        before = str(self.cwd)
         self.cwd = Path(path).resolve()
         self.permissions.set_cwd(self.cwd)
         self.hooks.set_cwd(self.cwd)
         self.emit("cwd_changed", cwd=str(self.cwd))
+        self.fire_hook(
+            "cwd_changed", {"before": before, "after": str(self.cwd), "target": str(self.cwd)}
+        )

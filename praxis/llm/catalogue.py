@@ -137,7 +137,17 @@ def _configured_overrides() -> dict[str, str]:
 
         return dict(Settings().llm_model_overrides)
     except Exception:  # noqa: BLE001 - see docstring
+        pass
+    # Settings could not be built (no database configured): the overrides alone are
+    # still readable, and silently dropping a model choice would be worse.
+    import json
+    import os
+
+    try:
+        raw = json.loads(os.environ.get("PRAXIS_LLM_MODEL_OVERRIDES") or "{}")
+    except ValueError:
         return {}
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
 class LLMCatalogue:
@@ -157,6 +167,7 @@ class LLMCatalogue:
         # are taken and `Settings.llm_model_overrides` applied on top,
         # which is how a deployment moves one purpose to another
         # provider without touching code.
+        self._explicit = model_mapping is not None
         if model_mapping is not None:
             self._model_mapping: dict[str, str] = dict(model_mapping)
         else:
@@ -179,6 +190,10 @@ class LLMCatalogue:
         anything not in the mapping - a typo'd purpose must fail loudly,
         not silently fall back to some default model.
         """
+        if not self._explicit:
+            # Re-read per call: the desktop Settings page changes the overrides while the
+            # process runs, and a catalogue built at start-up must follow them.
+            self._model_mapping = {**DEFAULT_MODEL_MAPPING, **_configured_overrides()}
         try:
             return self._model_mapping[purpose]
         except KeyError:

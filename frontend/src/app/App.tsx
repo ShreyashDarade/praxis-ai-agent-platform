@@ -28,6 +28,13 @@ const Admin = lazy(() => import("@/pages/admin/Admin"));
 const Observability = lazy(() => import("@/pages/Observability"));
 const CodeHome = lazy(() => import("@/pages/code/CodeHome"));
 const CodeSession = lazy(() => import("@/pages/code/CodeSession"));
+const CodeSpaces = lazy(() => import("@/pages/code/Workspace").then((m) => ({ default: m.SpacesPage })));
+const CodeBackground = lazy(() => import("@/pages/code/Workspace").then((m) => ({ default: m.BackgroundPage })));
+const CodeArtifacts = lazy(() => import("@/pages/code/Workspace").then((m) => ({ default: m.ArtifactsPage })));
+const CodeTriggers = lazy(() => import("@/pages/code/Workspace").then((m) => ({ default: m.TriggersPage })));
+const CodeSecurity = lazy(() => import("@/pages/code/Security"));
+const CodeSettingsPage = lazy(() => import("@/pages/code/Settings"));
+const CodeUsage = lazy(() => import("@/pages/code/Workspace").then((m) => ({ default: m.UsagePage })));
 const Settings = lazy(() => import("@/pages/Settings"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 
@@ -72,6 +79,13 @@ const router = createBrowserRouter(
             { path: "admin/:tab", element: <Admin /> },
             { path: "observability", element: <Observability /> },
             { path: "code", element: <CodeHome /> },
+            { path: "code/spaces", element: <CodeSpaces /> },
+            { path: "code/background", element: <CodeBackground /> },
+            { path: "code/artifacts", element: <CodeArtifacts /> },
+            { path: "code/triggers", element: <CodeTriggers /> },
+            { path: "code/usage", element: <CodeUsage /> },
+            { path: "code/security", element: <CodeSecurity /> },
+            { path: "code/settings", element: <CodeSettingsPage /> },
             { path: "code/:sessionId", element: <CodeSession /> },
             { path: "settings", element: <Settings /> },
             { path: "*", element: <NotFound /> },

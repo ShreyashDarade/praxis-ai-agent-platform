@@ -79,3 +79,11 @@ praxis/web/console/
 praxis/web/site/
 frontend/site/.taste-skill/
 frontend/site/shots/
+
+# Desktop app build outputs (assembled runtime, Rust target, generated schemas, node deps)
+desktop/runtime/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+vscode/*.vsix
+desktop/runtime-pack/

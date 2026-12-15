@@ -19,6 +19,9 @@ class Answer:
     allow: bool
     remember: bool = False  # allow the same tool+target for the rest of the session
     message: str = ""
+    # For a file edit: the file's content as the person wants it (e.g. only some hunks
+    # accepted). The agent writes this instead of its own proposal.
+    content: str | None = None
 
 
 class Prompter(abc.ABC):

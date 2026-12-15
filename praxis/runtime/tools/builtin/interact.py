@@ -107,17 +107,24 @@ class SpawnAgent(Tool):
     name = "agent"
     category = Category.META
     description = (
-        "Start a subagent with a fresh context to research or carry out a self-contained task, "
-        "and get its final report back. Give it a complete brief: it sees nothing of this "
-        "conversation. read_only (default true) limits it to reading and searching; set false "
-        "only when it must edit files, and then it follows this session's permission rules."
+        "Start a subagent with a fresh context and get its report back. Give it a complete "
+        "brief: it sees nothing of this conversation. subagent_type picks a kind (explore and "
+        "plan are read-only; general-purpose; or a custom type from .praxis/agents). "
+        "run_in_background returns at once and the report arrives as a notice; with a `name` "
+        "it stays available for send_message. isolation='worktree' gives it its own git "
+        "worktree. read_only limits it to reading."
     )
     input_schema = {
         "type": "object",
         "properties": {
             "description": {"type": "string", "description": "3-6 words, shown in the agent map"},
             "prompt": {"type": "string", "description": "the full brief"},
+            "subagent_type": {"type": "string"},
             "read_only": {"type": "boolean"},
+            "model": {"type": "string", "description": "override the model for this agent"},
+            "run_in_background": {"type": "boolean"},
+            "name": {"type": "string", "description": "address it later with send_message"},
+            "isolation": {"type": "string", "enum": ["worktree"]},
         },
         "required": ["description", "prompt"],
     }
@@ -130,13 +137,161 @@ class SpawnAgent(Tool):
         if spawn is None:
             return ToolOutput("subagents are not available in this session", is_error=True)
         result = await spawn(
-            str(args["description"]), str(args["prompt"]), bool(args.get("read_only", True))
+            str(args["description"]),
+            str(args["prompt"]),
+            args.get("read_only"),
+            subagent_type=args.get("subagent_type"),
+            model=args.get("model"),
+            background=bool(args.get("run_in_background")),
+            name=args.get("name"),
+            isolation=args.get("isolation"),
         )
         if result.get("error"):
-            return ToolOutput(f"subagent failed: {result['error']}", is_error=True, metadata=result)
+            return ToolOutput(
+                f"subagent failed: {result['error']}", is_error=True, metadata=_brief(result)
+            )
+        if result.get("note"):
+            return ToolOutput(
+                f"subagent {result.get('name') or result['id']} started: {result['note']}",
+                metadata=_brief(result),
+            )
         return ToolOutput(
-            result.get("report") or "(the subagent returned no report)", metadata=result
+            result.get("report") or "(the subagent returned no report)", metadata=_brief(result)
         )
+
+
+def _brief(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: record.get(k)
+        for k in ("id", "name", "type", "status", "tools", "stats", "worktree", "background")
+    }
+
+
+@register_tool
+class SendMessage(Tool):
+    name = "send_message"
+    category = Category.META
+    description = (
+        "Send a message to a named background agent or teammate (by name or id); it works on "
+        "it next and its reply arrives as a notice. A subagent can message its parent with "
+        "to='main'."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {"to": {"type": "string"}, "message": {"type": "string"}},
+        "required": ["to", "message"],
+    }
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
+        to, message = str(args["to"]), str(args["message"])
+        if to in ("main", "parent"):
+            send = ctx.services.get("send_to_parent")
+            if send is None:
+                return ToolOutput("this agent has no parent to message", is_error=True)
+            send(message)
+            return ToolOutput("delivered to the parent agent")
+        manager = ctx.services.get("subagent_manager")
+        if manager is None:
+            return ToolOutput("no agents in this session", is_error=True)
+        result = await manager.send(to, message)
+        return ToolOutput(result, is_error=result.startswith("no agent") or "cannot" in result)
+
+
+@register_tool
+class ListAgents(Tool):
+    name = "list_agents"
+    category = Category.READ
+    description = "List subagents and teammates in this session with status and tool counts."
+    input_schema = {"type": "object", "properties": {}}
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
+        rows = []
+        for a in ctx.services.get("subagents") or []:
+            label = a.get("name") or a["id"]
+            team = f" team={a['team']}" if a.get("team") else ""
+            rows.append(
+                f"{label:<14} {a['status']:<9} {a.get('type', ''):<16} "
+                f"{a['tools']:>3} tools{team}  {a['description']}"
+            )
+        return ToolOutput("\n".join(rows) or "no agents yet")
+
+
+@register_tool
+class TeamCreate(Tool):
+    name = "team_create"
+    category = Category.META
+    description = (
+        "Start a team: several named background agents working at once, each with its own "
+        "brief. Message them with send_message; stop them all with team_delete."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "team_name": {"type": "string"},
+            "members": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "prompt": {"type": "string"},
+                        "subagent_type": {"type": "string"},
+                        "read_only": {"type": "boolean"},
+                    },
+                    "required": ["name", "prompt"],
+                },
+            },
+        },
+        "required": ["team_name", "members"],
+    }
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
+        manager = ctx.services.get("subagent_manager")
+        if manager is None:
+            return ToolOutput("teams are not available in this session", is_error=True)
+        team = str(args["team_name"])
+        started, failed = [], []
+        for member in args.get("members", [])[:8]:
+            result = await manager.spawn(
+                f"{team}: {member['name']}",
+                str(member["prompt"]),
+                read_only=member.get("read_only"),
+                subagent_type=member.get("subagent_type"),
+                background=True,
+                name=str(member["name"]),
+                team=team,
+            )
+            (failed if result.get("error") else started).append(
+                member["name"]
+                if not result.get("error")
+                else f"{member['name']} ({result['error']})"
+            )
+        text = f"team {team}: started {', '.join(started) or 'nobody'}"
+        if failed:
+            text += f"; failed: {', '.join(failed)}"
+        return ToolOutput(text, is_error=not started)
+
+
+@register_tool
+class TeamDelete(Tool):
+    name = "team_delete"
+    category = Category.META
+    description = "Stop every agent of a team."
+    input_schema = {
+        "type": "object",
+        "properties": {"team_name": {"type": "string"}},
+        "required": ["team_name"],
+    }
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
+        manager = ctx.services.get("subagent_manager")
+        if manager is None:
+            return ToolOutput("no teams in this session", is_error=True)
+        team = str(args["team_name"])
+        members = [a for a in manager.records if a.get("team") == team]
+        for a in members:
+            await manager.stop(a["id"])
+        return ToolOutput(f"stopped {len(members)} agent(s) of team {team}")
 
 
 def answers_from_message(message: str) -> dict[str, str]:

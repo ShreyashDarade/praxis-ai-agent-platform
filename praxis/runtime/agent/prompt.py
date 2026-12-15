@@ -26,7 +26,9 @@ How to work:
 
 def build_system_prompt(session: Session) -> str:
     cfg = session.settings.agent
-    if cfg.system_prompt_file:
+    if cfg.system_prompt:
+        base = cfg.system_prompt
+    elif cfg.system_prompt_file:
         base = Path(cfg.system_prompt_file).expanduser().read_text(encoding="utf-8")
     else:
         base = BASE_PROMPT
@@ -57,6 +59,25 @@ def build_system_prompt(session: Session) -> str:
     skills = session.skills.prompt_section(query, session.settings.skills.max_listed)
     if skills:
         parts.append(skills)
+    from praxis.runtime.agent.commands.extras import output_style_text
+
+    style = output_style_text(session)
+    if style:
+        parts.append(f"Output style:\n{style}")
+    if session.settings.ui.brief:
+        parts.append(
+            "Brief mode: the user sees only what you send with send_user_message. Use it for "
+            "every update and result they should read; keep other text minimal."
+        )
+    goal = session.services.get("goal")
+    if goal and goal.get("status") == "active":
+        crit = "".join(f"\n- {c}" for c in goal.get("criteria", []))
+        parts.append(f"Session goal: {goal['goal']}{crit}")
+    if session.services.get("deferred_tools"):
+        parts.append(
+            f"{len(session.services['deferred_tools'])} more tools are deferred; find and load "
+            "them with tool_search."
+        )
     if session.extra_context:
         parts.append("Additional context from hooks:\n" + "\n".join(session.extra_context))
     if cfg.system_prompt_append:

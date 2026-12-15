@@ -76,6 +76,31 @@ function detailOf(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** True inside the Praxis desktop app (Tauri), where the backend runs in-process. */
+export const isDesktop = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/**
+ * A streamed request through the desktop pipe: the shell forwards head/chunk/end events
+ * from the in-process core over a Tauri channel; they become an ordinary fetch Response.
+ * (Plain requests need nothing special: the window's praxis:// scheme serves them.)
+ */
+async function desktopStream(path: string, init: { method: string; headers: Record<string, string>; body?: BodyInit }): Promise<Response> {
+  const { invoke, Channel } = await import("@tauri-apps/api/core");
+  const bodyText = typeof init.body === "string" ? init.body : "";
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start: (c) => { controller = c; } });
+  return new Promise<Response>((resolve, reject) => {
+    const channel = new Channel<{ type: string; status?: number; headers?: Record<string, string>; data?: string }>();
+    channel.onmessage = (m) => {
+      if (m.type === "head") resolve(new Response(stream, { status: m.status, headers: m.headers }));
+      else if (m.type === "chunk" && m.data) controller.enqueue(Uint8Array.from(atob(m.data), (ch) => ch.charCodeAt(0)));
+      else if (m.type === "end") controller.close();
+    };
+    invoke("stream_request", { method: init.method, path, headers: init.headers, body: btoa(unescape(encodeURIComponent(bodyText))), onEvent: channel })
+      .catch((err) => reject(new ApiError(0, String(err))));
+  });
+}
+
 export async function api<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const key = credentials.get();
@@ -93,13 +118,15 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
 
   let res: Response;
   try {
-    res = await fetch(buildUrl(path, opts.query), {
-      method: opts.method ?? (body ? "POST" : "GET"),
-      headers,
-      body,
-      signal: controller.signal,
-      credentials: "same-origin",
-    });
+    res = opts.raw && isDesktop()
+      ? await desktopStream(buildUrl(path, opts.query), { method: opts.method ?? (body ? "POST" : "GET"), headers, body })
+      : await fetch(buildUrl(path, opts.query), {
+        method: opts.method ?? (body ? "POST" : "GET"),
+        headers,
+        body,
+        signal: controller.signal,
+        credentials: "same-origin",
+      });
   } catch (err) {
     if (timeout) clearTimeout(timeout);
     if ((err as Error).name === "AbortError") {

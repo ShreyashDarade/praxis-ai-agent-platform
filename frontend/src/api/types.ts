@@ -90,7 +90,14 @@ export interface Budget { max_tokens: number | null; max_cost_usd: number | null
 export interface Agent {
   name: string; description: string; version: string; owner: string; tools: string[];
   required_permissions: string[]; supported_connectors: string[]; model_purpose: string;
-  default_budget: Budget | null; [k: string]: Json | undefined | Budget | null;
+  default_budget: Budget | null; custom?: boolean; instructions?: string; keywords?: string[];
+  [k: string]: Json | undefined | Budget | null;
+}
+export interface AgentSkill { name: string; risk: string; inputs: Record<string, string>; description: string; allowed: boolean }
+export interface AgentDraft {
+  name?: string; description: string; instructions: string; tools: string[]; keywords: string[];
+  required_permissions: string[]; supported_connectors: string[]; model_purpose: string;
+  default_budget: { max_llm_calls?: number | null; max_cost_usd?: number | null; max_tokens?: number | null; max_wall_clock_seconds?: number | null };
 }
 
 // ---- dashboards ----
@@ -154,6 +161,10 @@ export interface CodeCheckpoint { turn: number; label: string; files: string[]; 
 export interface CodeSubagent {
   id: string; description: string; read_only: boolean; status: string; tools: number; last_tool: string;
   started_at: number; ended_at: number | null; report: string; error: string | null;
+  name?: string; team?: string; type?: string; background?: boolean; model?: string;
+  stats?: { reads: number; searches: number; bash: number; edits: number; lines_added: number; lines_removed: number };
+  worktree?: { name: string; branch: string; path: string; kept?: boolean } | null;
+  transcript?: { role: string; text: string }[];
 }
 export interface CodeConfig {
   permissions: {
@@ -173,3 +184,33 @@ export interface CodeCommand { name: string; help: string; source: string }
 export interface CodeTask { id: string; status: string; command: string; exit_code: number | null }
 export interface CodeEvent { v?: string; kind: string; data: Record<string, Json>; seq?: number }
 export interface CodeFileEntry { name: string; dir: boolean; size: number | null }
+
+// ---- code runtime: phase 3 ----
+export interface CodeRule { kind: "allow" | "ask" | "deny"; rule: string }
+export interface CodeMcpServer { name: string; type: string; status: string; error: string | null; tools: string[]; resources: number; trust: string; target: string }
+export interface CodeUsageTotals { calls: number; tokens: number; input: number; output: number; usd: number | null }
+export interface CodeUsage { today: CodeUsageTotals; week: CodeUsageTotals; limits: Record<string, number | boolean | null> }
+export interface CodeSpace { id: string; name: string; description: string; folders: string[]; links: string[]; memory: string; created: string }
+export interface CodeArtifactVersion { n: number; at: string; note: string }
+export interface CodeArtifactComment { id: string; text: string; author: string; at: string; resolved: boolean }
+export interface CodeArtifact {
+  id: string; title: string; url: string; versions: CodeArtifactVersion[]; session: string; created: string;
+  comments?: CodeArtifactComment[]; db?: Record<string, Json>;
+}
+export interface CodeRegistryEntry {
+  id: string; status: "running" | "stopped"; cwd?: string; mode?: string; title?: string; busy?: boolean;
+  messages?: number; pending?: number; updated?: string;
+}
+export interface CodeTrigger { id: string; name: string; prompt: string; cwd: string | null; mode: string | null; enabled: boolean; runs: number; created: string; last_run: string | null }
+export interface CodeTaskItem { id: string; subject: string; description: string; status: string; owner: string; blocked_by: string[]; blocks: string[] }
+export interface CodeMonitor { id: string; command: string; description: string; status: string; lines: number; recent: string[] }
+export interface CodeGoal { goal: string; criteria: string[]; status: string; set_at: string }
+export interface CodeFinding { file: string; line?: number; summary: string; failure_scenario?: string; severity?: string; category?: string }
+export interface CodeState {
+  goal: CodeGoal | null; findings: CodeFinding[]; notifications: { title: string; body: string; at: number; read: boolean }[];
+  task_graph: CodeTaskItem[]; monitors: CodeMonitor[]; output_style: string; brief: boolean; effort: string | null; theme: string;
+}
+export interface CodeProposal { path: string; before: string; after: string }
+export interface CodeSandbox { sandbox: "none" | "wsl"; network: "none" | "proxy" | "full"; distro: string; allowed_domains: string[] }
+export interface CodeSensor { name: string; fingerprint: string; command: string; path: string; bundle: string; installed: string; running: boolean; events: number; log: string[] }
+export interface CodeEdrEvent { sensor: string; at: number; event: Record<string, Json> }

@@ -60,3 +60,40 @@ class BudgetedModel(ModelClient):
             if isinstance(event, Completed):
                 self.ledger.add(event.usage.input_tokens + event.usage.output_tokens)
             yield event
+
+
+class DollarBudget(ModelClient):
+    """Refuses to call the model once the estimated spend reaches the dollar budget."""
+
+    def __init__(
+        self,
+        inner: ModelClient,
+        limit_usd: float,
+        price_in: float,
+        price_out: float,
+        ledger: Ledger,
+    ) -> None:
+        self._inner = inner
+        self._limit = limit_usd
+        self._in = price_in
+        self._out = price_out
+        self.ledger = ledger  # counts micro-dollars, so it shares the token Ledger format
+        self.name = inner.name
+
+    def spent_usd(self) -> float:
+        return self.ledger.spent() / 1_000_000
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelEvent]:
+        spent = self.spent_usd()
+        if spent >= self._limit:
+            raise BudgetExceeded(
+                f"dollar budget spent (${spent:.4f} of ${self._limit:.2f}); refusing to call "
+                "the model"
+            )
+        async for event in self._inner.stream(request):
+            if isinstance(event, Completed):
+                cost = (
+                    event.usage.input_tokens * self._in + event.usage.output_tokens * self._out
+                ) / 1_000_000
+                self.ledger.add(round(cost * 1_000_000))
+            yield event

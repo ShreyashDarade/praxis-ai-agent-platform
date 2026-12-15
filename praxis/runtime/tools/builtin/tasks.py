@@ -33,8 +33,8 @@ class TaskOutput(Tool):
 @register_tool
 class TaskStop(Tool):
     name = "task_stop"
-    category = Category.EXEC
-    description = "Stop a running background task."
+    category = Category.META  # stops only what this session started
+    description = "Stop a running background task, monitor (m1, m2...) or background subagent."
     input_schema = {
         "type": "object",
         "properties": {"task_id": {"type": "string"}},
@@ -45,7 +45,17 @@ class TaskStop(Tool):
         return str(args.get("task_id", ""))
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
-        stopped = await ctx.service("tasks").stop(args["task_id"])
+        task_id = str(args["task_id"])
+        monitors = ctx.services.get("monitors")
+        if monitors is not None and task_id in monitors.monitors:
+            stopped = monitors.stop(task_id)
+            return ToolOutput(
+                "monitor stopped" if stopped else "monitor already ended", is_error=not stopped
+            )
+        stop_agent = ctx.services.get("stop_subagent")
+        if stop_agent is not None and await stop_agent(task_id):
+            return ToolOutput("subagent stopped")
+        stopped = await ctx.service("tasks").stop(task_id)
         return ToolOutput("stopped" if stopped else "no such running task", is_error=not stopped)
 
 
@@ -58,4 +68,13 @@ class TaskList(Tool):
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
         rows = [f"{t.id}\t{t.status}\t{t.command[:60]}" for t in ctx.service("tasks").list()]
+        monitors = ctx.services.get("monitors")
+        if monitors is not None:
+            rows += [
+                f"{m['id']}\t{m['status']}\tmonitor: {m['command'][:50]} ({m['lines']} lines)"
+                for m in monitors.monitors.values()
+            ]
+        for a in ctx.services.get("subagents") or []:
+            if a.get("background"):
+                rows.append(f"{a['id']}\t{a['status']}\tsubagent: {a['description'][:50]}")
         return ToolOutput("\n".join(rows) or "no background tasks")

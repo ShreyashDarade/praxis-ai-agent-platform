@@ -26,6 +26,42 @@ from praxis.sandbox.scratchpad import Scratchpad
 SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
+def _apply_agent_type(settings: Settings, cwd: Path, home: Path, mode: str | None):
+    """Runs the main session as a custom agent type (`--agent reviewer`)."""
+    from praxis.runtime.agent.subagents import load_agent_types
+
+    kind = load_agent_types(cwd, home).get(settings.agent.agent_type or "")
+    if kind is None:
+        raise ConfigError(f"unknown agent type '{settings.agent.agent_type}'")
+    tools = settings.tools.model_copy(
+        update={
+            "enabled": kind.tools if kind.tools is not None else settings.tools.enabled,
+            "disabled": sorted({*settings.tools.disabled, *kind.disallowed}),
+        }
+    )
+    agent = settings.agent.model_copy(
+        update={
+            "system_prompt_append": (
+                settings.agent.system_prompt_append + "\n\n" + kind.prompt
+            ).strip()
+        }
+    )
+    update: dict = {"tools": tools, "agent": agent}
+    if kind.model:
+        update["model"] = settings.model.model_copy(update={"name": kind.model})
+    return settings.model_copy(update=update), ("read_only" if kind.read_only else mode)
+
+
+def cfg_allows(settings: Settings, name: str) -> bool:
+    """tools.enabled / tools.disabled apply to MCP tools too (exact names or `mcp__server__*`)."""
+    from fnmatch import fnmatch
+
+    cfg = settings.tools
+    if any(fnmatch(name, pat) for pat in cfg.disabled):
+        return False
+    return cfg.enabled is None or any(fnmatch(name, pat) for pat in cfg.enabled)
+
+
 async def build_agent(
     settings: Settings,
     cwd: str | Path | None = None,
@@ -45,6 +81,17 @@ async def build_agent(
     if resume and not (directory / "transcript.jsonl").is_file():
         raise ConfigError(f"cannot resume: no saved session '{sid}'")
     directory.mkdir(parents=True, exist_ok=True)
+    meta_path = directory / "meta.json"
+    if not meta_path.exists():
+        import json as _json
+        import time as _time
+
+        meta_path.write_text(
+            _json.dumps({"cwd": str(cwd_path), "created": _time.strftime("%Y-%m-%dT%H:%M:%S")}),
+            encoding="utf-8",
+        )
+    if settings.agent.agent_type:
+        settings, mode = _apply_agent_type(settings, cwd_path, home, mode)
 
     scratch = Scratchpad(home / "scratch", "local", sid)
     scratch.ensure()
@@ -102,6 +149,16 @@ async def build_agent(
         else None,
     )
     session.services["scratchpad"] = session.scratchpad
+    if settings.mcp.enabled:
+        from praxis.runtime.mcp import McpManager
+
+        manager = McpManager(settings.mcp, cwd_path, settings.policy)
+        if manager.servers:
+            await manager.start()
+            for tool in manager.tools():
+                if cfg_allows(settings, tool.name):
+                    session.tools.add(tool)
+        session.services["mcp"] = manager
     if resume:
         session.load_transcript()
     client = model if model is not None else create_model(settings.model)

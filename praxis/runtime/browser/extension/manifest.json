@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
+  "version": "1.0.0",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Wk7KtaBIGhr1EL8R5I1h6glfLf1IR00kevXJoD50hewGBekjrTgTx3KNIkwWsaK4/zqwcNQ1H6Wq1ajBEtaH2gvP2Fibc0hjhQb/TWJGQ9Ns6ExWK9MMJO42shqLLPP5Khygb21uzn0iRHp3fXWPQ+mUc0Q36I/E+2PeCxt+Ou4dU7i8OODjw8Ev0i7ODq+zG2vs4STkYe3a0Qu9GZU5T8vhFuKfsXusu19ZCTEqwvb28LNgIeVEEPg5XcsjEB3WlUC/F/hbdsur+msY6ob02vF+IkkApaLyvX1/H8EmRiH9XPpv9ebHuol8VKLx0IHiyhrerCq8PmsI5RgInK7lwIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "__MSG_name__", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
+  "background": { "service_worker": "service_worker.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "permissions": ["nativeMessaging", "tabs", "tabGroups", "scripting", "debugger", "storage", "sidePanel"],
+  "host_permissions": ["<all_urls>"],
+  "storage": { "managed_schema": "managed_schema.json" }
+}

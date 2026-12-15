@@ -1,0 +1,8 @@
+{
+  "name": {
+    "message": "Praxis for Chrome"
+  },
+  "description": {
+    "message": "로컬 Praxis 에이전트가 사용자의 승인을 받아 전용 탭 그룹의 페이지를 읽고 사용할 수 있게 합니다."
+  }
+}

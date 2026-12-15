@@ -25,6 +25,9 @@ class EnterWorktree(Tool):
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
         info = await ctx.service("worktrees").create(args["name"])
+        fire = ctx.services.get("fire_hook")
+        if fire:
+            fire("worktree_create", {"name": args["name"], "path": str(info.path)})
         ctx.service("switch_cwd")(info.path)
         return ToolOutput(
             f"created worktree {info.name} on branch {info.branch} at {info.path}; "
@@ -50,5 +53,8 @@ class ExitWorktree(Tool):
         ctx.service("switch_cwd")(ctx.service("worktrees").repo_root)
         if args.get("remove"):
             await ctx.service("worktrees").remove(args["name"], force=True)
+            fire = ctx.services.get("fire_hook")
+            if fire:
+                fire("worktree_remove", {"name": args["name"]})
             return ToolOutput(f"left and removed worktree {args['name']}")
         return ToolOutput(f"left worktree {args['name']} (kept on disk)")
