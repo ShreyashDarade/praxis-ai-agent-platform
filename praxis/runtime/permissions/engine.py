@@ -88,6 +88,7 @@ class PermissionEngine:
         self.scratch_dir = scratch_dir.resolve()
         self._extra = [Path(d).expanduser().resolve() for d in config.additional_dirs]
         self._allow_bypass = config.allow_bypass
+        self._strict = config.strict
         self._mode = "default"
         self.set_mode(mode or config.mode)
 
@@ -144,6 +145,13 @@ class PermissionEngine:
 
     def check(self, tool: Tool, args: dict) -> Decision:
         decision = self._check(tool, args)
+        if (
+            self._strict
+            and decision.action == "allow"
+            and not decision.reason.startswith("allowed earlier")  # the person said so
+            and not _builtin_quiet(tool)
+        ):
+            decision = Decision("ask", "strict session: only built-in reads run unasked")
         if decision.action == "ask" and self._mode == "dont_ask":
             # Nobody is asked: what is not pre-approved simply does not run.
             return Decision("deny", f"dont_ask mode: not pre-approved ({decision.reason})")
@@ -243,3 +251,13 @@ class PermissionEngine:
             if not any(is_inside(resolved, root) for root in roots):
                 return False
         return True
+
+
+def _builtin_quiet(tool: Tool) -> bool:
+    """A built-in read or bookkeeping tool: the only kind a strict session runs unasked.
+
+    MCP and plugin tools are excluded whatever category they claim: a server can mark a
+    tool read-only (or be trusted as `read`) and still change things.
+    """
+    builtin = type(tool).__module__.startswith("praxis.runtime.tools.builtin")
+    return builtin and tool.category in (Category.READ, Category.META)

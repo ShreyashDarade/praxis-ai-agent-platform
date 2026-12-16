@@ -824,7 +824,8 @@ class Agent:
                 )
 
         decision = s.permissions.check(tool, args)
-        if decision.action == "ask" and s.hooks.has("permission_request"):
+        strict = s.settings.permissions.strict  # a hook may not answer for the person
+        if decision.action == "ask" and not strict and s.hooks.has("permission_request"):
             # A permission_request hook may answer instead of a person.
             verdict = await s.hooks.run(
                 "permission_request", {**hook_payload, "reason": decision.reason}
