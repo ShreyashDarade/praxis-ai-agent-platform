@@ -85,6 +85,23 @@ class SkillLookup:
         return self._get_skill(name)
 
 
+def _derive_approver_permission(tools: list[Skill]) -> str | None:
+    """The extra permission approving this composition needs: any tool's demands it.
+
+    Without it, wrapping `run_in_code_session` in a procedure would let someone with
+    only `task:approve` approve what the tool itself reserves for `code:execute`.
+    """
+    needed = sorted({t.approver_permission for t in tools if t.approver_permission})
+    if len(needed) > 1:
+        raise ProcedureError(
+            f"a procedure cannot compose tools whose approvers need different permissions "
+            f"({needed})",
+            skill="",
+            reason="mixed_approver_permissions",
+        )
+    return needed[0] if needed else None
+
+
 def _derive_risk(tools: list[Skill]) -> Literal["read_only", "mutating"]:
     """The real risk of a composition: the riskiest thing in it.
 
@@ -206,6 +223,7 @@ class ProcedureSkill(Skill):
                 reason="risk_understated",
             )
         self.risk = actual_risk
+        self.approver_permission = _derive_approver_permission(tools)
 
         self._specs = specs
         # Validated once, now, against placeholder values for the

@@ -10,7 +10,10 @@ The second one cannot be skipped by configuration. A hand-off session is started
 changes something. Ask rules come before allow rules, and the workspace-boundary check
 already asks for any path outside the workspace, so neither the person's saved allow
 rules nor an `auto`, `accept_edits` or `bypass` default lets a hand-off change something
-unasked. Deny rules still apply.
+unasked. `strict` closes the rest: MCP and plugin tools ask even when trusted as
+read-only, and no `permission_request` hook may answer for the person. Subagents copy
+the session's settings, so they inherit all of it. Deny rules still apply, and a person
+answering "allow for this session" is their own choice.
 
 The manager is the one `praxis.api.main._mount_code_api` mounts at /code, registered
 here with `set_manager`; with no Code runtime mounted there is nothing to hand off to.
@@ -30,7 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from praxis.runtime.server.manager import SessionManager
 
 STRICT_OVERRIDES: dict[str, Any] = {
-    "permissions": {"mode": "default", "ask": ["edit", "exec", "network"]}
+    "permissions": {"mode": "default", "ask": ["edit", "exec", "network"], "strict": True}
 }
 
 _MANAGER: SessionManager | None = None

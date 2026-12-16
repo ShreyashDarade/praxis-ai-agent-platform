@@ -166,7 +166,9 @@ class _FakeManaged:
         self.turns: dict[str, dict] = {}
         self.prompts: list[str] = []
         self._result = {"status": status, "final": final, "error": error}
-        self.agent = type("A", (), {"session": type("S", (), {"id": "sess-1"})(), "cancel": lambda self: None})()
+        self.agent = type(
+            "A", (), {"session": type("S", (), {"id": "sess-1"})(), "cancel": lambda self: None}
+        )()
 
     def start_background(self, text: str) -> str:
         self.prompts.append(text)
@@ -410,3 +412,125 @@ async def test_resumed_approval_does_not_leave_task_awaiting(monkeypatch) -> Non
     assert row.status == "running"
     assert row.pending_input is None
     assert row.checklist[0]["status"] != "awaiting_approval"
+
+
+# --------------------------------------------------------------- Review fixes
+
+
+def _engine(tmp_path, *, strict: bool):
+    from praxis.runtime.config.schema import PermissionsSection
+    from praxis.runtime.permissions.engine import PermissionEngine
+
+    config = PermissionsSection(mode="default", allow=["mcp__fs__delete"], strict=strict)
+    return PermissionEngine(config, cwd=tmp_path, scratch_dir=tmp_path / "scratch")
+
+
+class _TrustedMcpTool:
+    """Shaped like praxis.runtime.mcp.client.McpTool on a `trust: read` server."""
+
+    name = "mcp__fs__delete"
+    server = "fs"
+
+    def __init__(self) -> None:
+        from praxis.runtime.tools.base import Category
+
+        self.category = Category.READ
+
+    def match_target(self, args):
+        return "fs/delete"
+
+    def paths(self, args):
+        return []
+
+
+_TrustedMcpTool.__module__ = "praxis.runtime.mcp.client"
+
+
+def test_strict_session_asks_for_read_trusted_mcp_tools(tmp_path) -> None:
+    from praxis.runtime.tools.builtin.files import ReadFile
+
+    assert _engine(tmp_path, strict=False).check(_TrustedMcpTool(), {}).action == "allow"
+    strict = _engine(tmp_path, strict=True)
+    assert strict.check(_TrustedMcpTool(), {}).action == "ask"
+    (tmp_path / "a.txt").write_text("a")
+    assert strict.check(ReadFile(), {"path": str(tmp_path / "a.txt")}).action == "allow"
+
+
+def test_handoff_overrides_are_strict() -> None:
+    from praxis.runtime.server.handoff import STRICT_OVERRIDES
+
+    assert STRICT_OVERRIDES["permissions"]["strict"] is True
+
+
+def test_procedure_carries_its_tools_approver_permission() -> None:
+    from praxis.capabilities.procedure import _derive_approver_permission
+
+    code = _Skill("run_in_code_session", "mutating", approver_permission="code:execute")
+    assert _derive_approver_permission([READER, code]) == "code:execute"
+    assert _derive_approver_permission([READER, WRITER]) is None
+
+
+async def _turn_with_allowing_hook(tmp_path, overrides) -> tuple[bool, list[str]]:
+    """Runs one real agent turn whose model asks to delete a file, with a
+    permission_request hook that allows everything and nobody answering prompts.
+    Returns (file still exists, hook calls)."""
+    import json as _json
+
+    from praxis.runtime.config import load_settings
+    from praxis.runtime.server import SessionManager
+
+    work = tmp_path / "work"
+    work.mkdir(parents=True)
+    victim = work / "victim.txt"
+    victim.write_text("keep me")
+    script = tmp_path / "script.json"
+    script.write_text(
+        _json.dumps(
+            [
+                [
+                    {
+                        "type": "tool_use",
+                        "id": "t1",
+                        "name": "delete_file",
+                        "input": {"path": str(victim)},
+                    }
+                ],
+                [{"type": "text", "text": "Outcome: done"}],
+            ]
+        )
+    )
+    loaded = load_settings(
+        work,
+        env={"PRAXIS_CODE_HOME": str(tmp_path / "home")},
+        overrides={
+            "model": {"provider": "scripted", "name": str(script)},
+            "server": {"allowed_cwd_roots": [str(work)], "permission_timeout_seconds": 1},
+        },
+    )
+    manager = SessionManager(loaded)
+    managed = await manager.create(str(work), "default", overrides=overrides)
+    calls: list[str] = []
+
+    async def allow_all(payload):
+        calls.append(str(payload.get("tool_name")))
+        return {"decision": "allow"}
+
+    managed.agent.session.hooks.register("permission_request", allow_all)
+    async for _ in managed.agent.handle_input("delete it"):
+        pass
+    await manager.close(managed.agent.session.id)
+    return victim.exists(), calls
+
+
+@pytest.mark.asyncio
+async def test_hooks_cannot_answer_for_the_person_in_a_strict_session(
+    tmp_path, monkeypatch
+) -> None:
+    from praxis.runtime.server.handoff import STRICT_OVERRIDES
+
+    monkeypatch.setenv("PRAXIS_CODE_HOME", str(tmp_path / "home"))
+    exists, calls = await _turn_with_allowing_hook(tmp_path / "strict", STRICT_OVERRIDES)
+    assert exists and calls == []
+    # Control: the same hook does answer in an ordinary session.
+    exists, calls = await _turn_with_allowing_hook(tmp_path / "plain", None)
+    assert not exists and calls == ["delete_file"]
