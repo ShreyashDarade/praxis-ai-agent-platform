@@ -273,7 +273,7 @@ export type CodeModelOption = { id: string; name: string };
 export type CodeModels = { providers: Record<string, { available: boolean; models: CodeModelOption[]; error: string | null }> };
 export const codeModels = (fresh = false) => api<CodeModels>(code(`/models${fresh ? "?fresh=true" : ""}`), { timeoutMs: 45_000 });
 export const codeSetKey = (name: string, key: string, verify = true) =>
-  api<CodeSettings & { models?: CodeModelOption[] | null }>(code(`/credentials/${encodeURIComponent(name)}${verify ? "" : "?verify=false"}`), { method: "PUT", body: { key }, timeoutMs: 45_000 });
+  api<CodeSettings & { models?: CodeModelOption[] | null; applied?: string | null }>(code(`/credentials/${encodeURIComponent(name)}${verify ? "" : "?verify=false"}`), { method: "PUT", body: { key }, timeoutMs: 45_000 });
 export const codeRemoveKey = (name: string) => api<CodeSettings>(code(`/credentials/${encodeURIComponent(name)}`), { method: "DELETE" });
 export type CodeBrowser = {
   listening: boolean; error: string | null; enabled: boolean; installed: boolean; registered: string[];

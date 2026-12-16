@@ -1031,6 +1031,57 @@ def create_app(manager: SessionManager, extra_dependencies: list | None = None) 
         stored = Credentials(Path(manager.settings.home)).load().get(provider, {}).get("key")
         return stored or os.environ.get(PROVIDER_ENV[provider])
 
+    async def _adopt_models(provider: str, models: list[dict[str, Any]]) -> str | None:
+        """After a key checks out: models that no saved key can run switch to this key's
+        recommended model, so a first key works without choosing anything. Choices that
+        still work (their provider has a saved key) are left alone."""
+        from praxis.runtime.cli.credentials import Credentials
+        from praxis.runtime.config import appfile, load_settings
+        from praxis.runtime.models import catalog
+
+        pick = catalog.recommended(provider, models)
+        if not pick:
+            return None
+        saved = {
+            k for k, v in Credentials(Path(manager.settings.home)).load().items() if v.get("key")
+        }
+
+        def runnable(model_provider: str) -> bool:
+            return model_provider in saved
+
+        changed = False
+        current = manager.settings.model
+        if current.provider in ("openai", "anthropic") and not runnable(current.provider):
+            home = manager.settings.home
+            merged = appfile.merge_patch(
+                appfile.read(home), {"model": {"provider": provider, "name": pick}}
+            )
+            appfile.write(home, merged)
+            manager.loaded = load_settings(manager.loaded.cwd, overrides=manager.loaded.overrides)
+            changed = True
+        try:
+            from praxis.llm.catalogue import DEFAULT_MODEL_MAPPING, _configured_overrides
+            from praxis.llm.providers import provider_for
+        except ImportError:
+            return pick if changed else None
+        purposes = {**DEFAULT_MODEL_MAPPING, **_configured_overrides()}
+
+        def model_runnable(model_id: str) -> bool:
+            try:
+                return runnable(provider_for(model_id))
+            except ValueError:
+                return True  # bedrock/vertex or a gateway id: leave it be
+
+        stale = {p for p, m in purposes.items() if not model_runnable(m)}
+        if stale:
+            chosen = {p: (pick if p in stale else m) for p, m in purposes.items()}
+            chosen = {p: m for p, m in chosen.items() if m != DEFAULT_MODEL_MAPPING.get(p)}
+            _platform_file().parent.mkdir(parents=True, exist_ok=True)
+            _platform_file().write_text(json.dumps(chosen, indent=2), encoding="utf-8")
+            os.environ["PRAXIS_LLM_MODEL_OVERRIDES"] = json.dumps(chosen)
+            changed = True
+        return pick if changed else None
+
     @api.get("/v1/models")
     async def available_models(fresh: bool = False) -> dict[str, Any]:
         """The chat models each provider key can use, for the Settings menus."""
@@ -1076,7 +1127,8 @@ def create_app(manager: SessionManager, extra_dependencies: list | None = None) 
             OVERRIDDEN[var] = os.environ[var]  # the person's own variable: restored on removal
         os.environ[var] = key  # takes effect for new sessions now
         FILLED.add(var)
-        return {**_settings_view(), "models": models}
+        applied = await _adopt_models(name, models) if models else None
+        return {**_settings_view(), "models": models, "applied": applied}
 
     @api.delete("/v1/credentials/{name}")
     async def delete_credential(name: str) -> dict[str, Any]:

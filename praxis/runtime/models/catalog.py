@@ -91,6 +91,22 @@ async def list_models(provider: str, key: str, *, base_url: str | None = None, h
     return models
 
 
+def recommended(provider: str, models: list[dict[str, Any]]) -> str | None:
+    """A sensible default from a key's list: the newest general model, not a niche variant."""
+    import re
+
+    ids = [m["id"] for m in models]
+    if not ids:
+        return None
+    if provider == "openai":
+        general = [i for i in ids if re.fullmatch(r"gpt-\d+(\.\d+)?(-[a-z]+)?", i)]
+        return general[0] if general else ids[0]
+    if provider == "anthropic":
+        sonnet = [i for i in ids if "sonnet" in i]
+        return sonnet[0] if sonnet else ids[0]
+    return ids[0]
+
+
 def _reason(response: Any) -> str:
     try:
         body = response.json()
