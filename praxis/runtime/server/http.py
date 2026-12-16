@@ -1025,29 +1025,73 @@ def create_app(manager: SessionManager, extra_dependencies: list | None = None) 
         manager.loaded = loaded  # new sessions use it; running ones keep theirs
         return _settings_view()
 
-    @api.put("/v1/credentials/{name}")
-    async def set_credential(name: str, body: KeyBody) -> dict[str, Any]:
+    async def _key_for(provider: str) -> str | None:
         from praxis.runtime.cli.credentials import PROVIDER_ENV, Credentials
+
+        stored = Credentials(Path(manager.settings.home)).load().get(provider, {}).get("key")
+        return stored or os.environ.get(PROVIDER_ENV[provider])
+
+    @api.get("/v1/models")
+    async def available_models(fresh: bool = False) -> dict[str, Any]:
+        """The chat models each provider key can use, for the Settings menus."""
+        from praxis.runtime.models import catalog
+
+        out: dict[str, Any] = {}
+        for provider in ("openai", "anthropic"):
+            key = await _key_for(provider)
+            if not key:
+                out[provider] = {"available": False, "models": [], "error": None}
+                continue
+            try:
+                models = await catalog.list_models(provider, key, fresh=fresh)
+                out[provider] = {"available": True, "models": models, "error": None}
+            except (catalog.KeyRejected, catalog.ProviderUnreachable) as exc:
+                out[provider] = {"available": False, "models": [], "error": str(exc)}
+        return {"providers": out}
+
+    @api.put("/v1/credentials/{name}")
+    async def set_credential(name: str, body: KeyBody, verify: bool = True) -> dict[str, Any]:
+        from praxis.runtime.cli.credentials import FILLED, OVERRIDDEN, PROVIDER_ENV, Credentials
 
         if name not in PROVIDER_ENV:
             raise HTTPException(404, f"unknown key {name!r}")
         key = body.key.strip()
         if len(key) < 8 or any(c.isspace() for c in key):
             raise HTTPException(422, "that does not look like an API key")
+        models: list[dict[str, Any]] | None = None
+        if verify and name in ("openai", "anthropic"):
+            from praxis.runtime.models import catalog
+
+            try:
+                models = await catalog.list_models(name, key, fresh=True)
+            except catalog.KeyRejected as exc:
+                raise HTTPException(422, f"Not saved: {exc}") from exc
+            except catalog.ProviderUnreachable as exc:
+                raise HTTPException(
+                    503, f"Could not check the key: {exc}. Save it without checking, or try again."
+                ) from exc
         Credentials(Path(manager.settings.home)).set(name, key)
-        os.environ[PROVIDER_ENV[name]] = key  # takes effect for new sessions now
-        return _settings_view()
+        var = PROVIDER_ENV[name]
+        if var not in FILLED and var in os.environ:
+            OVERRIDDEN[var] = os.environ[var]  # the person's own variable: restored on removal
+        os.environ[var] = key  # takes effect for new sessions now
+        FILLED.add(var)
+        return {**_settings_view(), "models": models}
 
     @api.delete("/v1/credentials/{name}")
     async def delete_credential(name: str) -> dict[str, Any]:
-        from praxis.runtime.cli.credentials import FILLED, PROVIDER_ENV, Credentials
+        from praxis.runtime.cli.credentials import FILLED, OVERRIDDEN, PROVIDER_ENV, Credentials
 
         if name not in PROVIDER_ENV:
             raise HTTPException(404, f"unknown key {name!r}")
         Credentials(Path(manager.settings.home)).remove(name)
-        if PROVIDER_ENV[name] in FILLED:  # only forget what the store itself filled in
-            os.environ.pop(PROVIDER_ENV[name], None)
-            FILLED.discard(PROVIDER_ENV[name])
+        var = PROVIDER_ENV[name]
+        if var in FILLED:  # only forget what the store itself filled in
+            if var in OVERRIDDEN:
+                os.environ[var] = OVERRIDDEN.pop(var)
+            else:
+                os.environ.pop(var, None)
+            FILLED.discard(var)
         return _settings_view()
 
     # -- Native dictation (offline Windows speech recognizer) --------------------------- #

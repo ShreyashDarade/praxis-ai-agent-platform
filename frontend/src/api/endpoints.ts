@@ -269,7 +269,11 @@ export type CodeSettings = {
 export const codeSettings = () => api<CodeSettings>(code("/settings"));
 export const codePatchSettings = (patch: Record<string, T.Json>) => api<CodeSettings>(code("/settings"), { method: "PATCH", body: { patch } });
 export const codeSetPlatformModels = (models: Record<string, string>) => api<CodeSettings>(code("/settings/platform-models"), { method: "PUT", body: { models } });
-export const codeSetKey = (name: string, key: string) => api<CodeSettings>(code(`/credentials/${encodeURIComponent(name)}`), { method: "PUT", body: { key } });
+export type CodeModelOption = { id: string; name: string };
+export type CodeModels = { providers: Record<string, { available: boolean; models: CodeModelOption[]; error: string | null }> };
+export const codeModels = (fresh = false) => api<CodeModels>(code(`/models${fresh ? "?fresh=true" : ""}`), { timeoutMs: 45_000 });
+export const codeSetKey = (name: string, key: string, verify = true) =>
+  api<CodeSettings & { models?: CodeModelOption[] | null }>(code(`/credentials/${encodeURIComponent(name)}${verify ? "" : "?verify=false"}`), { method: "PUT", body: { key }, timeoutMs: 45_000 });
 export const codeRemoveKey = (name: string) => api<CodeSettings>(code(`/credentials/${encodeURIComponent(name)}`), { method: "DELETE" });
 export type CodeBrowser = {
   listening: boolean; error: string | null; enabled: boolean; installed: boolean; registered: string[];

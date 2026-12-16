@@ -20,11 +20,25 @@ from jinja2 import Environment, FileSystemLoader, TemplateNotFound
 DEFAULT_PROMPTS_DIR = Path(__file__).parent / "prompts"
 
 
+def _ordinary(path: Path) -> Path:
+    """Drops a Windows verbatim prefix (`\\\\?\\C:\\...`).
+
+    Jinja joins template names with `/`, which a verbatim path does not treat as a
+    separator, so every lookup under one fails. UNC verbatim paths are left alone.
+    """
+    text = str(path)
+    if text.startswith("\\\\?\\") and not text.startswith("\\\\?\\UNC\\"):
+        return Path(text[4:])
+    return path
+
+
 class PromptManager:
     """Loads and renders a named, versioned Jinja2 prompt template."""
 
     def __init__(self, prompts_dir: Path | str | None = None) -> None:
-        self._prompts_dir = Path(prompts_dir) if prompts_dir is not None else DEFAULT_PROMPTS_DIR
+        self._prompts_dir = _ordinary(
+            Path(prompts_dir) if prompts_dir is not None else DEFAULT_PROMPTS_DIR
+        )
         self._env = Environment(
             loader=FileSystemLoader(str(self._prompts_dir)),
             trim_blocks=True,
