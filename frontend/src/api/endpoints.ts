@@ -37,8 +37,8 @@ export const approveTask = (id: string, approved: boolean) =>
 export const runTaskPlan = (id: string) =>
   api<{ task_id: string; status?: string; source_task_id: string }>(`/tasks/${encodeURIComponent(id)}/run`, { method: "POST", timeoutMs: null });
 export const getTaskHandoff = (id: string) => api<T.TaskHandoff>(`/tasks/${encodeURIComponent(id)}/handoff`);
-export const answerTaskHandoff = (id: string, requestId: string, allow: boolean) =>
-  api<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}/handoff/permissions/${encodeURIComponent(requestId)}`, { method: "POST", body: { allow } });
+export const answerTaskHandoff = (id: string, requestId: string, allow: boolean, answers?: Record<string, string>) =>
+  api<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}/handoff/permissions/${encodeURIComponent(requestId)}`, { method: "POST", body: answers ? { allow, answers } : { allow } });
 export const clarifyTask = (id: string, answer: string) =>
   api<Record<string, T.Json>>(`/tasks/${encodeURIComponent(id)}/clarify`, { method: "POST", body: { answer } });
 export const cancelTask = (id: string) =>

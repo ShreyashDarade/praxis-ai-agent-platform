@@ -5,7 +5,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, errorMessage } from "@/api/client";
 import { answerTaskHandoff, approveTask, cancelTask, clarifyTask, getTaskHandoff, runTaskPlan } from "@/api/endpoints";
-import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type PlanStep, type TaskState } from "@/api/types";
+import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type HandoffQuestion, type PlanStep, type TaskState } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { useToast } from "@/components/toast";
 import {
@@ -130,6 +130,38 @@ function runnablePlan(t: TaskState): PlanStep[] | null {
   return plan.some((step) => step.skill_name === "cannot_fulfil") ? null : plan;
 }
 
+/** A Code session's ask_user_question, answered from the Task page: one option per question. */
+function QuestionForm({ questions, picked, onPick, busy, onSend, onDecline }: {
+  questions: HandoffQuestion[];
+  picked: Record<string, string>;
+  onPick: (question: string, label: string) => void;
+  busy: boolean;
+  onSend: (answers: Record<string, string>) => void;
+  onDecline: () => void;
+}) {
+  const complete = questions.every((q) => picked[q.question]);
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      {questions.map((q) => (
+        <div key={q.question} className="stack" style={{ gap: 8 }}>
+          <p className="small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{q.question}</p>
+          <div className="row" role="group" aria-label={q.header || q.question}>
+            {q.options.map((o) => (
+              <Button key={o.label} size="sm" variant={picked[q.question] === o.label ? "primary" : undefined} aria-pressed={picked[q.question] === o.label} onClick={() => onPick(q.question, o.label)} title={o.description || undefined}>
+                {o.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="form-actions">
+        <Button variant="primary" busy={busy} disabled={!complete} onClick={() => onSend(Object.fromEntries(questions.map((q) => [q.question, picked[q.question]])))}>Send answer</Button>
+        <Button variant="danger" onClick={onDecline}>Decline</Button>
+      </div>
+    </div>
+  );
+}
+
 function HandoffCard({ taskId }: { taskId: string }) {
   const { can } = useAuth();
   const toast = useToast();
@@ -140,11 +172,13 @@ function HandoffCard({ taskId }: { taskId: string }) {
     refetchInterval: 1500,
     retry: false,
   });
+  const [choices, setChoices] = useState<Record<string, Record<string, string>>>({});
   const decide = useMutation({
-    mutationFn: ({ id, allow }: { id: string; allow: boolean }) => answerTaskHandoff(taskId, id, allow),
-    onSuccess: (_d, { allow }) => {
+    mutationFn: ({ id, allow, answers }: { id: string; allow: boolean; answers?: Record<string, string> }) =>
+      answerTaskHandoff(taskId, id, allow, answers),
+    onSuccess: (_d, { allow, answers }) => {
       setError(null);
-      toast({ tone: "ok", title: allow ? "Allowed. The Code session continues." : "Denied. The Code session will not do it." });
+      toast({ tone: "ok", title: answers ? "Answer sent. The Code session continues." : allow ? "Allowed. The Code session continues." : "Denied. The Code session will not do it." });
       handoff.refetch();
     },
     onError: (err) => setError(errorMessage(err)),
@@ -163,13 +197,24 @@ function HandoffCard({ taskId }: { taskId: string }) {
         {handoff.isError && !starting && <Notice tone="bad">{errorMessage(handoff.error)}</Notice>}
         {h && !h.pending.length && <p className="meta">Working… it will ask here when it wants to change something.</p>}
         {h?.pending.map((p) => {
-          const answerable = !p.kind || p.kind === "tool";
+          const answerable = !p.kind || p.kind === "tool" || p.kind === "question";
           const heading = p.proposal ? `The Code session asks to edit ${p.proposal.path}` : p.kind === "question" ? "The Code session has a question" : p.kind === "plan" ? "The Code session asks you to approve its plan" : "The Code session asks to run";
           return (
             <section key={p.id} className="stack" style={{ gap: 8 }} aria-label="Permission request">
               <div className="row"><strong className="small">{heading}</strong>{p.tool && <span className="chip">{p.tool}</span>}</div>
-              <CodeView value={p.proposal ? editPreview(p.proposal) : p.description || p.target || ""} maxHeight={p.proposal ? 320 : 200} />
-              {!answerable ? (
+              {p.kind !== "question" && (
+                <CodeView value={p.proposal ? editPreview(p.proposal) : p.description || p.target || ""} maxHeight={p.proposal ? 320 : 200} />
+              )}
+              {p.kind === "question" && p.questions?.length && allowed ? (
+                <QuestionForm
+                  questions={p.questions}
+                  picked={choices[p.id] ?? {}}
+                  onPick={(q, label) => setChoices((c) => ({ ...c, [p.id]: { ...(c[p.id] ?? {}), [q]: label } }))}
+                  busy={decide.isPending && decide.variables?.id === p.id}
+                  onSend={(answers) => decide.mutate({ id: p.id, allow: true, answers })}
+                  onDecline={() => decide.mutate({ id: p.id, allow: false })}
+                />
+              ) : !answerable ? (
                 <Link className="btn btn-primary" to={`/code/${p.session_id}`}>Answer in Code</Link>
               ) : allowed ? (
                 <div className="form-actions">

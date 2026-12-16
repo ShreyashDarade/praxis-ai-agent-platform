@@ -64,6 +64,13 @@ export interface HandoffRequest {
   description?: string;
   kind?: string; // tool | question | plan
   proposal?: { path: string; before: string; after: string };
+  questions?: HandoffQuestion[];
+}
+export interface HandoffQuestion {
+  question: string;
+  header?: string;
+  multi_select?: boolean;
+  options: { label: string; description?: string }[];
 }
 export interface TaskHandoff {
   task_id: string;

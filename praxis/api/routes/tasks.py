@@ -429,6 +429,8 @@ async def run_task_plan(
 
 class HandoffAnswer(BaseModel):
     allow: bool
+    # For a question: question text -> chosen label(s) or the person's own words.
+    answers: dict[str, str | list[str]] | None = None
 
 
 @router.get("/tasks/{task_id}/handoff", dependencies=[Depends(require(Permission.CODE_EXECUTE))])
@@ -472,7 +474,7 @@ async def answer_task_handoff(
 
     task = await _load_task(task_id, principal, Permission.TASK_APPROVE)
     try:
-        asked = handoff.answer_for_task(task_id, request_id, allow=body.allow)
+        asked = handoff.answer_for_task(task_id, request_id, allow=body.allow, answers=body.answers)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if asked is None:

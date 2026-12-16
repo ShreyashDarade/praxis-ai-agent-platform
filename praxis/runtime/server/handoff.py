@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -41,8 +42,9 @@ _MANAGER: SessionManager | None = None
 _BY_TASK: dict[str, list[Handoff]] = {}
 # A finished task's hand-offs are forgotten this long after they started.
 _KEEP_SECONDS = 24 * 3600
-# Prompts the Tasks page may answer. Questions and plan approvals are answered in Code.
-_ANSWERABLE_KINDS = ("tool", "", None)
+# Prompts the Tasks page may answer: tool permissions (yes or no) and questions (an
+# answer per question, as the Code page sends them). Plan approvals stay in Code.
+_ANSWERABLE_KINDS = ("tool", "question", "", None)
 
 
 class HandoffUnavailable(RuntimeError):
@@ -196,6 +198,9 @@ def pending(handoff: Handoff) -> list[dict[str, Any]]:
         proposal = (asked.get(rid) or {}).get("proposal")
         if proposal:
             item["proposal"] = proposal
+        questions = (asked.get(rid) or {}).get("questions")
+        if questions:
+            item["questions"] = questions
         out.append(item)
     return out
 
@@ -222,21 +227,40 @@ def pending_for_task(task_id: str) -> list[dict[str, Any]]:
     return [item for h in for_task(task_id) for item in pending(h)]
 
 
-def answer(handoff: Handoff, request_id: str, *, allow: bool) -> bool:
-    """Answers one permission request, exactly as the Code page would."""
+def answer(
+    handoff: Handoff,
+    request_id: str,
+    *,
+    allow: bool,
+    answers: dict[str, str | list[str]] | None = None,
+) -> bool:
+    """Answers one prompt, exactly as the Code page would.
+
+    A question's answers travel as a JSON object in the message, question text to
+    the chosen label(s) (`praxis.runtime.tools.builtin.interact.answers_from_message`).
+    """
     managed = _managed(handoff)
     if managed is None:
         return False
-    message = "" if allow else "the person declined this in the Tasks page"
+    if allow and answers:
+        message = json.dumps(answers)
+    else:
+        message = "" if allow else "the person declined this in the Tasks page"
     return managed.prompter.respond(request_id, Answer(allow, message=message))
 
 
-def answer_for_task(task_id: str, request_id: str, *, allow: bool) -> dict[str, Any] | None:
+def answer_for_task(
+    task_id: str,
+    request_id: str,
+    *,
+    allow: bool,
+    answers: dict[str, str | list[str]] | None = None,
+) -> dict[str, Any] | None:
     """Answers `request_id` in whichever of the task's sessions asked it.
 
     Returns the request that was answered, or None when no session of this task is
-    asking it. Questions and plan approvals are refused (`ValueError`): they need an
-    answer, not a yes or no, and are answered in Code.
+    asking it. A question needs `answers` to be allowed (declining it needs none);
+    a plan approval is refused (`ValueError`) and answered in Code.
     """
     for handoff in for_task(task_id):
         for item in pending(handoff):
@@ -244,7 +268,10 @@ def answer_for_task(task_id: str, request_id: str, *, allow: bool) -> dict[str, 
                 continue
             if item.get("kind") not in _ANSWERABLE_KINDS:
                 raise ValueError("this prompt needs an answer; open the session in Code")
-            return item if answer(handoff, request_id, allow=allow) else None
+            if item.get("kind") == "question" and allow and not answers:
+                raise ValueError("this question needs an answer for each of its questions")
+            ok = answer(handoff, request_id, allow=allow, answers=answers)
+            return item if ok else None
     return None
 
 
