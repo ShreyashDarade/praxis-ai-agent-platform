@@ -179,6 +179,30 @@ class ApprovalMixin:
         decision = interrupt({**pending.to_dict(), "step_index": index})
         approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
 
+        # Reaching here means a decision arrived (a fresh pause never returns from
+        # `interrupt`). The replay above has just re-marked the task as waiting;
+        # undo that, or a long step - a Code hand-off waits on a person for
+        # minutes - runs under a stale "Waiting for your approval" that invites a
+        # second approval of a step already running.
+        async with self._store.session() as session:
+            task = await session.get(Task, task_id)
+            if task is not None:
+                checklist = [dict(item) for item in task.checklist]
+                if index < len(checklist) and checklist[index].get("status") == "awaiting_approval":
+                    checklist[index] = {**checklist[index], "status": "pending"}
+                    task.checklist = checklist
+                # Another step paused in the same superstep still waits on its own
+                # decision: leave the task showing that one.
+                others_waiting = any(
+                    item.get("status") == "awaiting_approval" for item in checklist
+                )
+                if task.status == "awaiting_approval" and not others_waiting:
+                    task.status = "running"
+                    task.pending_input = None
+                await session.commit()
+        if task is not None:
+            await self._publish_state(task)
+
         if approved:
             # Re-verify at resume time (Prompt §8: "Recheck
             # authorization when a paused or scheduled task resumes").
