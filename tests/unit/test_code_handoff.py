@@ -216,3 +216,68 @@ async def test_wait_returns_turn_result(fake_runtime) -> None:
     h = await handoff.start("task-1", "delete it")
     result = await handoff.wait(h, poll=0.01, cap=1)
     assert result == {"status": "completed", "final": "Outcome: done\nDeleted C:/x", "error": None}
+
+
+# --------------------------------------------------------------- Task 3
+
+
+def _skill():
+    from praxis.skills.run_in_code_session import RunInCodeSessionSkill
+
+    return RunInCodeSessionSkill()
+
+
+def test_skill_contract() -> None:
+    skill = _skill()
+    assert skill.name == "run_in_code_session"
+    assert skill.risk == "mutating"
+    assert skill.approver_permission == "code:execute"
+    assert set(skill.inputs) == {"request"}
+    assert set(skill.outputs) == {"session_id", "status", "outcome"}
+
+
+@pytest.mark.asyncio
+async def test_skill_reports_outcome(fake_runtime) -> None:
+    fake_runtime(final="Outcome: done\nDeleted C:/Users/me/Desktop/Xbox.")
+    result = await _skill().run(request="delete the xbox folder", task_id="task-9")
+    assert result == {
+        "session_id": "sess-1",
+        "status": "done",
+        "outcome": "Outcome: done\nDeleted C:/Users/me/Desktop/Xbox.",
+    }
+
+
+@pytest.mark.asyncio
+async def test_skill_fails_when_the_session_did_not_do_it(fake_runtime) -> None:
+    fake_runtime(final="Outcome: not done\nThe person declined the deletion.")
+    with pytest.raises(RuntimeError, match="declined the deletion"):
+        await _skill().run(request="delete the xbox folder", task_id="task-9")
+
+
+@pytest.mark.asyncio
+async def test_skill_fails_when_turn_fails(fake_runtime) -> None:
+    fake_runtime(final="", status="failed", error="model unavailable")
+    with pytest.raises(RuntimeError, match="model unavailable"):
+        await _skill().run(request="delete the xbox folder", task_id="task-9")
+
+
+@pytest.mark.asyncio
+async def test_skill_without_runtime_raises() -> None:
+    from praxis.capabilities.skill import SkillConfigurationError
+    from praxis.runtime.server import handoff
+
+    handoff.set_manager(None)
+    with pytest.raises(SkillConfigurationError):
+        await _skill().run(request="delete it", task_id="task-9")
+
+
+@pytest.mark.parametrize(
+    ("code", "auth", "expected"),
+    [("true", "true", True), ("true", "false", False), ("", "true", False), ("1", "1", True)],
+)
+def test_registered_only_with_code_runtime(monkeypatch, code, auth, expected) -> None:
+    from praxis.skills.run_in_code_session import code_runtime_enabled
+
+    monkeypatch.setenv("PRAXIS_CODE_API_ENABLED", code)
+    monkeypatch.setenv("PRAXIS_AUTH_ENABLED", auth)
+    assert code_runtime_enabled() is expected
