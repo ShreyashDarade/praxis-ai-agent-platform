@@ -75,3 +75,4 @@ class ToolEntry(BaseModel):
         default_factory=lambda: {"type": "object", "properties": {}}
     )
     timeout_seconds: int = Field(default=120, ge=1, le=3600)
+

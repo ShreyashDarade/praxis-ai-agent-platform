@@ -235,3 +235,4 @@ def should_start_run(schedule: Schedule, *, is_previous_run_active: bool) -> tup
     if schedule.overlap is OverlapPolicy.QUEUE:
         return False, "previous run still active; this slot is queued"
     return False, "previous run still active; this slot is skipped"
+

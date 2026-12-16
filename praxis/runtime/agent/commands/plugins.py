@@ -81,3 +81,4 @@ async def plugin(agent, args):
     return CommandResult(
         "usage: /plugin list | search [q] | install <name> | remove <name> | enable|disable <name>"
     )
+
