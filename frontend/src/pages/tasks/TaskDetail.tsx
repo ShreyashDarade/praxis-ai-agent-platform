@@ -168,7 +168,11 @@ function HandoffCard({ taskId }: { taskId: string }) {
           </section>
         ))}
         {error && <Notice tone="bad">{error}</Notice>}
-        {h && <Link className="meta" to={`/code/${h.session_id}`}><TerminalSquare size={14} aria-hidden /> Open the session in Code</Link>}
+        {h && (
+          <Link className="meta" style={{ display: "inline-flex", alignItems: "center", gap: 6 }} to={`/code/${h.session_id}`}>
+            <TerminalSquare size={14} aria-hidden />Open the session in Code
+          </Link>
+        )}
       </div>
     </Card>
   );

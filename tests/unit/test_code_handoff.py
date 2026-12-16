@@ -119,6 +119,30 @@ async def test_strict_session_asks_even_with_permissive_settings(permissive_mana
         await manager.close(managed.agent.session.id)
 
 
+@pytest.mark.asyncio
+async def test_handoff_session_is_titled_with_the_request(permissive_manager, monkeypatch) -> None:
+    from praxis.runtime.agent.commands.sessions import title_of
+    from praxis.runtime.server import handoff
+
+    manager, _ = permissive_manager
+    handoff.set_manager(manager)
+    monkeypatch.setattr(type(manager), "get", type(manager).get)
+    try:
+        managed = await manager.create(None, "default", overrides=handoff.STRICT_OVERRIDES)
+        monkeypatch.setattr(manager, "create", lambda *a, **k: _ready(managed))
+        monkeypatch.setattr(managed, "start_background", lambda text: "turn-x")
+        started = await handoff.start("task-7", "there is xbox folder on desktop delete it")
+        assert title_of(managed.agent.session) == "Task: there is xbox folder on desktop delete it"
+        await manager.close(started.session_id)
+    finally:
+        handoff.set_manager(None)
+        handoff._BY_TASK.clear()
+
+
+async def _ready(value):
+    return value
+
+
 class _FakePrompter:
     def __init__(self) -> None:
         import asyncio

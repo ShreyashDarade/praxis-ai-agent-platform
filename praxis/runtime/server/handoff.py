@@ -91,6 +91,12 @@ async def start(task_id: str, request: str) -> Handoff:
     managed = await manager.create(None, "default", overrides=STRICT_OVERRIDES)
     session_id = managed.agent.session.id
     manager.tag(session_id, task_id=task_id, origin="task")
+    # Listed in Code by the request, not by the first words of the wrapper prompt.
+    with contextlib.suppress(Exception):
+        from praxis.runtime.agent.commands.sessions import set_title, write_meta
+
+        set_title(managed.agent.session, f"Task: {request}")
+        write_meta(managed.agent.session, task_id=task_id)
     turn_id = managed.start_background(session_prompt(request))
     handoff = Handoff(task_id=task_id, session_id=session_id, turn_id=turn_id)
     _BY_TASK[task_id] = handoff
