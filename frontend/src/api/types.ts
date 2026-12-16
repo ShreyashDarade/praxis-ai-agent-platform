@@ -56,10 +56,19 @@ export interface TaskState {
   ledger: Ledger | null;
 }
 export interface PlanStep { skill_name: string; args: Record<string, Json>; depends_on: number[] }
-export interface HandoffRequest { id: string; tool?: string; target?: string; description?: string; kind?: string }
+export interface HandoffRequest {
+  id: string;
+  session_id: string;
+  tool?: string;
+  target?: string;
+  description?: string;
+  kind?: string; // tool | question | plan
+  proposal?: { path: string; before: string; after: string };
+}
 export interface TaskHandoff {
   task_id: string;
   session_id: string;
+  sessions: string[];
   turn: { status: string; final: string; error: string | null };
   pending: HandoffRequest[];
 }

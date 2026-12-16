@@ -173,7 +173,13 @@ class SessionManager:
             raise UnknownSession(f"no saved session '{sid}'")
         if sid in self._sessions:
             return self._sessions[sid]
-        return await self.create(entry.get("cwd"), entry.get("mode"), sid)
+        overrides = None
+        if entry.get("origin") == "task":
+            # A Task hand-off stays strict when it is reopened.
+            from praxis.runtime.server.handoff import STRICT_OVERRIDES
+
+            overrides = STRICT_OVERRIDES
+        return await self.create(entry.get("cwd"), entry.get("mode"), sid, overrides=overrides)
 
     @property
     def settings(self):

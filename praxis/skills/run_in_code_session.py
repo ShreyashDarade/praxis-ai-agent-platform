@@ -30,7 +30,7 @@ import os
 import re
 from typing import Any
 
-from praxis.capabilities.registry import register_skill
+from praxis.capabilities.registry import HANDOFF_SKILL_NAME, register_skill
 from praxis.capabilities.skill import Skill, SkillConfigurationError
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -39,15 +39,27 @@ _OUTCOME = re.compile(r"^\s*outcome:\s*(not\s+done|done)\b", re.IGNORECASE | re.
 _WAIT_PERMISSION_TIMEOUTS = 6
 
 
+def _flag(name: str) -> str:
+    """The environment's value, else the `.env` file's - the order `Settings` reads them."""
+    if name in os.environ:
+        return os.environ[name]
+    try:
+        from dotenv import dotenv_values
+
+        return str(dotenv_values(".env").get(name) or "")
+    except Exception:  # noqa: BLE001 - no python-dotenv, or an unreadable file
+        return ""
+
+
 def code_runtime_enabled() -> bool:
     """True where `_mount_code_api` mounts the Code runtime (it needs auth too)."""
-    flag = os.environ.get("PRAXIS_CODE_API_ENABLED", "").strip().lower()
-    auth = os.environ.get("PRAXIS_AUTH_ENABLED", "").strip().lower()
+    flag = _flag("PRAXIS_CODE_API_ENABLED").strip().lower()
+    auth = _flag("PRAXIS_AUTH_ENABLED").strip().lower()
     return flag in _TRUE and auth in _TRUE
 
 
 class RunInCodeSessionSkill(Skill):
-    name = "run_in_code_session"
+    name = HANDOFF_SKILL_NAME
     risk = "mutating"
     approver_permission = "code:execute"
     inputs = {
@@ -95,11 +107,20 @@ class RunInCodeSessionSkill(Skill):
                 f"the Code session {started.session_id} did not finish: {reason}"
                 + (f". Its last words: {final}" if final else "")
             )
-        verdict = _OUTCOME.search(final)
-        if verdict is None or verdict.group(1).lower() != "done":
+        verdicts = _OUTCOME.findall(final)
+        if not verdicts or verdicts[-1].lower() != "done":
             raise RuntimeError(
                 f"the Code session {started.session_id} did not do it: "
                 + (final or "it ended without a report")
+            )
+        # The report is the model's own words; what the person declined is a fact. A
+        # session that claims success after a refusal is not taken at its word.
+        refused = handoff.declined(started)
+        if refused:
+            raise RuntimeError(
+                f"the Code session {started.session_id} reports it is done, but you "
+                f"declined {len(refused)} of its requests ({'; '.join(refused)[:400]}); "
+                "open the session in Code to see what changed. Its report: " + final
             )
         return {"session_id": started.session_id, "status": "done", "outcome": final}
 

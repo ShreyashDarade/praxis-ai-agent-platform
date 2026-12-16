@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 from typing import Annotated, Any
 
+import structlog
 from fastapi import (
     APIRouter,
     Depends,
@@ -42,6 +43,7 @@ from praxis.core.events import task_event_bus, task_state_snapshot
 from praxis.persistence.db import PostgresStore
 from praxis.persistence.models import Task
 from praxis.security.approval import ApprovalBindingError, ApprovalExpiredError
+from praxis.security.audit import AuditLogger
 from praxis.security.authentication import (
     AuthenticationError,
     authenticate_api_key,
@@ -51,6 +53,7 @@ from praxis.security.policy import Permission, PermissionDeniedError
 from praxis.security.principal import SYSTEM_PRINCIPAL, Principal
 
 router = APIRouter()
+_route_logger = structlog.get_logger(__name__)
 
 
 class IntentRequest(BaseModel):
@@ -93,6 +96,7 @@ async def _submit(
     connector_name: str | None = None,
     mode: ExecutionMode = ExecutionMode.EXECUTE,
     plan: list[dict[str, Any]] | None = None,
+    conversation_id: str | None = None,
 ) -> dict[str, Any]:
     """Runs a task inline (default) or enqueues it for a worker.
 
@@ -114,6 +118,7 @@ async def _submit(
                 principal=principal,
                 mode=mode,
                 plan=plan,
+                conversation_id=conversation_id,
             )
             await orchestrator.drive_task(task_id, principal=principal)
         else:
@@ -123,7 +128,12 @@ async def _submit(
         return {"task_id": task_id}
 
     task_id = await orchestrator.create_task(
-        intent_text, connector_name=connector_name, principal=principal, mode=mode, plan=plan
+        intent_text,
+        connector_name=connector_name,
+        principal=principal,
+        mode=mode,
+        plan=plan,
+        conversation_id=conversation_id,
     )
     await container.get_task_queue().enqueue(task_id, principal=principal)
     if response is not None:
@@ -412,6 +422,7 @@ async def run_task_plan(
         connector_name=source.connector_name,
         mode=ExecutionMode.EXECUTE,
         plan=plan,
+        conversation_id=source.conversation_id,
     )
     return {**result, "source_task_id": task_id}
 
@@ -433,14 +444,16 @@ async def get_task_handoff(
     from praxis.runtime.server import handoff
 
     await _load_task(task_id, principal, Permission.TASK_READ)
-    started = handoff.lookup(task_id)
-    if started is None:
+    started = handoff.for_task(task_id)
+    if not started:
         raise HTTPException(status_code=404, detail="this task has not handed anything to Code")
+    latest = started[-1]
     return {
         "task_id": task_id,
-        "session_id": started.session_id,
-        "turn": handoff.turn_state(started),
-        "pending": handoff.pending(started),
+        "session_id": latest.session_id,
+        "sessions": [h.session_id for h in started],
+        "turn": handoff.turn_state(latest),
+        "pending": handoff.pending_for_task(task_id),
     }
 
 
@@ -456,29 +469,32 @@ async def answer_task_handoff(
 ) -> dict[str, Any]:
     """Answers one permission request of the task's Code session (allow or deny)."""
     from praxis.runtime.server import handoff
-    from praxis.security.audit import AuditLogger
 
     task = await _load_task(task_id, principal, Permission.TASK_APPROVE)
-    started = handoff.lookup(task_id)
-    if started is None:
-        raise HTTPException(status_code=404, detail="this task has not handed anything to Code")
-    asked = next((p for p in handoff.pending(started) if p["id"] == request_id), None)
-    if asked is None or not handoff.answer(started, request_id, allow=body.allow):
-        raise HTTPException(status_code=404, detail="no pending permission request with that id")
-    store = PostgresStore(Settings())
     try:
-        await AuditLogger(store).record(
-            principal=principal,
-            action="code:permission",
-            resource_type="task",
-            resource_id=task_id,
-            decision="allowed" if body.allow else "denied",
-            reason=f"{asked.get('tool')}: {asked.get('description') or asked.get('target')}",
-            detail={"session_id": started.session_id, "request": asked},
-            correlation_id=task.correlation_id,
-        )
-    finally:
-        await store.dispose()
+        asked = handoff.answer_for_task(task_id, request_id, allow=body.allow)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if asked is None:
+        raise HTTPException(status_code=404, detail="no pending permission request with that id")
+    # The answer has already taken effect; a failed audit write must not report otherwise.
+    try:
+        store = PostgresStore(Settings())
+        try:
+            await AuditLogger(store).record(
+                principal=principal,
+                action="code:permission",
+                resource_type="task",
+                resource_id=task_id,
+                decision="allowed" if body.allow else "denied",
+                reason=f"{asked.get('tool')}: {asked.get('description') or asked.get('target')}",
+                detail={"session_id": asked.get("session_id"), "request": asked},
+                correlation_id=task.correlation_id,
+            )
+        finally:
+            await store.dispose()
+    except Exception as exc:  # noqa: BLE001 - see above
+        _route_logger.warning("handoff_answer_audit_failed", task_id=task_id, error=str(exc))
     return {"ok": True}
 
 

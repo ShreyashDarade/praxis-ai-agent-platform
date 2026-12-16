@@ -16,6 +16,7 @@ from praxis.capabilities.execution_mode import (
     MutationNotPermittedError,
 )
 from praxis.capabilities.publication import SkillStatus
+from praxis.capabilities.registry import is_reserved_skill_name
 from praxis.capabilities.skill import Skill
 from praxis.core.exceptions import (
     SandboxViolationError,
@@ -87,6 +88,13 @@ class StepExecutionMixin:
             try:
                 skill = self._skills.get_skill(step.skill_name)
             except KeyError:
+                if is_reserved_skill_name(step.skill_name):
+                    reason = (
+                        f"step {index}: '{step.skill_name}' is not available here (the Code "
+                        "runtime is not running in this Praxis)"
+                    )
+                    await self._update_checklist(task_id, index, status="failed", reason=reason)
+                    return {"step_status": {index: "failed"}, "errors": [reason]}
                 skill, synthesis_error = await self._synthesize_missing_skill(
                     task_id, context, index, step, resolved_args
                 )

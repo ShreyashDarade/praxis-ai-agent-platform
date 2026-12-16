@@ -31,9 +31,11 @@ export const createIntent = (body: T.IntentRequest) =>
 // step handed to a Code session waits for the person to answer its prompts.
 export const approveTask = (id: string, approved: boolean) =>
   api<Record<string, T.Json>>(`/tasks/${encodeURIComponent(id)}/approve`, { method: "POST", body: { approved }, timeoutMs: null });
-/** Runs a finished plan-only / dry-run / read-only plan as-is, as a new Execute task. */
+/** Runs a finished plan-only / dry-run / read-only plan as-is, as a new Execute task.
+ *  No client timeout: the server runs it until its first pause, and a timeout here
+ *  only invited a second click that started a duplicate task. */
 export const runTaskPlan = (id: string) =>
-  api<{ task_id: string; status?: string; source_task_id: string }>(`/tasks/${encodeURIComponent(id)}/run`, { method: "POST", timeoutMs: 120_000 });
+  api<{ task_id: string; status?: string; source_task_id: string }>(`/tasks/${encodeURIComponent(id)}/run`, { method: "POST", timeoutMs: null });
 export const getTaskHandoff = (id: string) => api<T.TaskHandoff>(`/tasks/${encodeURIComponent(id)}/handoff`);
 export const answerTaskHandoff = (id: string, requestId: string, allow: boolean) =>
   api<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}/handoff/permissions/${encodeURIComponent(requestId)}`, { method: "POST", body: { allow } });
