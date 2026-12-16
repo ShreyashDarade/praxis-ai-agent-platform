@@ -281,3 +281,51 @@ def test_registered_only_with_code_runtime(monkeypatch, code, auth, expected) ->
     monkeypatch.setenv("PRAXIS_CODE_API_ENABLED", code)
     monkeypatch.setenv("PRAXIS_AUTH_ENABLED", auth)
     assert code_runtime_enabled() is expected
+
+
+# --------------------------------------------------------------- Task 4
+
+HANDOFF_PLAN = [
+    {"skill_name": "run_in_code_session", "args": {"request": "delete xbox"}, "depends_on": []}
+]
+
+
+@pytest.mark.parametrize("mode", ["plan_only", "dry_run", "read_only"])
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_runnable_plan_accepts_finished_unexecuted_plans(mode, status) -> None:
+    from praxis.orchestration.state import runnable_plan
+
+    assert runnable_plan(status=status, mode=mode, plan=HANDOFF_PLAN) == HANDOFF_PLAN
+
+
+@pytest.mark.parametrize(
+    ("status", "mode", "plan", "why"),
+    [
+        ("running", "plan_only", HANDOFF_PLAN, "not finished"),
+        ("awaiting_approval", "dry_run", HANDOFF_PLAN, "not finished"),
+        ("completed", "execute", HANDOFF_PLAN, "already ran"),
+        ("completed", "plan_only", [], "no plan"),
+        (
+            "failed",
+            "plan_only",
+            [{"skill_name": "cannot_fulfil", "args": {"missing": "x"}, "depends_on": []}],
+            "cannot_fulfil",
+        ),
+    ],
+)
+def test_runnable_plan_refuses(status, mode, plan, why) -> None:
+    from praxis.orchestration.state import runnable_plan
+
+    with pytest.raises(ValueError, match=why):
+        runnable_plan(status=status, mode=mode, plan=plan)
+
+
+def test_preset_plan_only_on_a_fresh_task() -> None:
+    from praxis.orchestration.state import preset_plan
+
+    steps = preset_plan(status="pending", plan=HANDOFF_PLAN)
+    assert [s.skill_name for s in steps] == ["run_in_code_session"]
+    assert steps[0].args == {"request": "delete xbox"}
+    assert preset_plan(status="pending", plan=[]) is None
+    # A retry re-plans: by then the row is no longer pending.
+    assert preset_plan(status="failed", plan=HANDOFF_PLAN) is None
