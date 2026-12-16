@@ -86,6 +86,7 @@ from praxis.orchestration.state import (
     describe_step,
     extract_urls,
     plan_to_json,
+    preset_plan,
 )
 from praxis.orchestration.step_execution import StepExecutionMixin
 from praxis.persistence.db import PostgresStore
@@ -370,8 +371,13 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
         principal: Principal = SYSTEM_PRINCIPAL,
         mode: ExecutionMode = ExecutionMode.EXECUTE,
         conversation_id: str | None = None,
+        plan: list[dict[str, Any]] | None = None,
     ) -> str:
         """Persists the task and returns its id, WITHOUT running it.
+
+        `plan` (stored-plan JSON, `plan_to_json`'s shape) makes the first attempt
+        run exactly those steps instead of asking the planner - how "Run this plan"
+        executes a plan a person already read. Retries still re-plan.
 
         Split out of `start_task` so a caller can hand the id to a
         client before the work begins. `start_task` awaited the whole
@@ -392,7 +398,7 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
                 status="pending",
                 mode=mode.value,
                 checklist=[],
-                plan=[],
+                plan=list(plan or []),
             )
             session.add(task)
             await session.commit()
@@ -660,6 +666,9 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
             connector_name = task.connector_name
             mode = ExecutionMode(task.mode)
             correlation_id = task.correlation_id
+            # Read before the status changes: a pre-set plan applies only while the
+            # row is still `pending`, i.e. on the first attempt.
+            preset = preset_plan(status=task.status, plan=task.plan)
             task.status = "planning"
             await session.commit()
 
@@ -717,13 +726,16 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
                 plan_kwargs["synthesis_available"] = self._capability_factory is not None
             from praxis.agents.custom import with_custom_agents
 
-            steps = await self._planner.plan(
-                intent_text,
-                await with_custom_agents(
-                    visible_skills(self._skills.all_skills(), mode), principal.tenant_id
-                ),
-                **plan_kwargs,
-            )
+            if preset is not None:
+                steps = preset
+            else:
+                steps = await self._planner.plan(
+                    intent_text,
+                    await with_custom_agents(
+                        visible_skills(self._skills.all_skills(), mode), principal.tenant_id
+                    ),
+                    **plan_kwargs,
+                )
         except Exception as exc:  # noqa: BLE001 - a planning failure fails the task
             with bind_correlation_id(correlation_id):
                 _logger.error("task_planning_failed", task_id=task_id, error=str(exc))

@@ -178,3 +178,38 @@ def plan_from_json(payload: list[dict[str, Any]]) -> list[PlanStep]:
         )
         for raw in payload or []
     ]
+
+
+_FINISHED = ("completed", "failed")
+
+
+def runnable_plan(*, status: str, mode: str, plan: list[dict[str, Any]] | None) -> list[dict]:
+    """The stored plan of a finished task, if it may be run as-is in `execute` mode.
+
+    A plan made in plan-only, dry-run or read-only mode was never executed; running it
+    unchanged is how a person goes from "this is what Praxis would do" to doing it.
+    Each mutating step still pauses for approval when it runs. Raises `ValueError`
+    with the reason when the plan may not be run.
+    """
+    if status not in _FINISHED:
+        raise ValueError(f"the task is not finished (status: {status})")
+    if mode == ExecutionMode.EXECUTE.value:
+        raise ValueError("the task already ran in execute mode; start a new task instead")
+    if not plan:
+        raise ValueError("the task has no plan to run")
+    from praxis.agents.planner import CANNOT_FULFIL
+
+    if any(step.get("skill_name") == CANNOT_FULFIL for step in plan):
+        raise ValueError("the plan says the request cannot_fulfil; there is nothing to run")
+    return list(plan)
+
+
+def preset_plan(*, status: str, plan: list[dict[str, Any]] | None) -> list[PlanStep] | None:
+    """Steps a task was created with, to run instead of planning, or None.
+
+    Only on a task's first attempt, while its row is still `pending`: a retry after a
+    failure re-plans from what went wrong, like any other task.
+    """
+    if status != "pending" or not plan:
+        return None
+    return plan_from_json(plan)

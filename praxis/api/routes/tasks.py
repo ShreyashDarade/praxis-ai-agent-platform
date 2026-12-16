@@ -92,8 +92,11 @@ async def _submit(
     response: Response | None = None,
     connector_name: str | None = None,
     mode: ExecutionMode = ExecutionMode.EXECUTE,
+    plan: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Runs a task inline (default) or enqueues it for a worker.
+
+    `plan` runs those stored steps instead of planning (see `run_task_plan`).
 
     `inline` awaits the whole run inside the request, exactly as before.
     `queued` persists the task, enqueues it, and returns 202 immediately:
@@ -104,13 +107,23 @@ async def _submit(
     settings = Settings()
     orchestrator = container.get_orchestrator()
     if settings.execution_mode != "queued":
-        task_id = await orchestrator.start_task(
-            intent_text, connector_name=connector_name, principal=principal, mode=mode
-        )
+        if plan:
+            task_id = await orchestrator.create_task(
+                intent_text,
+                connector_name=connector_name,
+                principal=principal,
+                mode=mode,
+                plan=plan,
+            )
+            await orchestrator.drive_task(task_id, principal=principal)
+        else:
+            task_id = await orchestrator.start_task(
+                intent_text, connector_name=connector_name, principal=principal, mode=mode
+            )
         return {"task_id": task_id}
 
     task_id = await orchestrator.create_task(
-        intent_text, connector_name=connector_name, principal=principal, mode=mode
+        intent_text, connector_name=connector_name, principal=principal, mode=mode, plan=plan
     )
     await container.get_task_queue().enqueue(task_id, principal=principal)
     if response is not None:
@@ -356,6 +369,115 @@ async def approve_task(
         # not a missing resource or a bad request body.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"task_id": task_id}
+
+
+async def _load_task(task_id: str, principal: Principal, permission: Permission) -> Task:
+    """The task row, tenant-checked (another tenant's task is a 404)."""
+    store = PostgresStore(Settings())
+    try:
+        async with store.session() as session:
+            task = await session.get(Task, task_id)
+    finally:
+        await store.dispose()
+    return await authorize_resource_or_404(
+        principal, permission, resource_type="task", resource_id=task_id, record=task
+    )
+
+
+@router.post("/tasks/{task_id}/run", status_code=201)
+async def run_task_plan(
+    task_id: str,
+    principal: Annotated[Principal, Depends(require(Permission.TASK_CREATE))],
+    response: Response,
+) -> dict[str, Any]:
+    """Runs a finished task's plan as-is, in `execute` mode, as a new task.
+
+    For a plan made in plan-only, dry-run or read-only mode: the person read what
+    Praxis would do, and this does exactly that - no re-planning. Every mutating step
+    still pauses for its own approval when it is reached.
+    """
+    from praxis.orchestration.state import runnable_plan
+
+    source = await _load_task(task_id, principal, Permission.TASK_READ)
+    try:
+        plan = runnable_plan(status=source.status, mode=source.mode, plan=source.plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await _submit(
+        source.intent_text,
+        principal=principal,
+        response=response,
+        connector_name=source.connector_name,
+        mode=ExecutionMode.EXECUTE,
+        plan=plan,
+    )
+    return {**result, "source_task_id": task_id}
+
+
+class HandoffAnswer(BaseModel):
+    allow: bool
+
+
+@router.get("/tasks/{task_id}/handoff", dependencies=[Depends(require(Permission.CODE_EXECUTE))])
+async def get_task_handoff(
+    task_id: str,
+    principal: Annotated[Principal, Depends(require(Permission.TASK_READ))],
+) -> dict[str, Any]:
+    """The Code session a `run_in_code_session` step started, and what it is asking.
+
+    Lets the Tasks page show the session's own permission prompts (and answer them)
+    while the step runs, instead of sending the person to look for the session.
+    """
+    from praxis.runtime.server import handoff
+
+    await _load_task(task_id, principal, Permission.TASK_READ)
+    started = handoff.lookup(task_id)
+    if started is None:
+        raise HTTPException(status_code=404, detail="this task has not handed anything to Code")
+    return {
+        "task_id": task_id,
+        "session_id": started.session_id,
+        "turn": handoff.turn_state(started),
+        "pending": handoff.pending(started),
+    }
+
+
+@router.post(
+    "/tasks/{task_id}/handoff/permissions/{request_id}",
+    dependencies=[Depends(require(Permission.CODE_EXECUTE))],
+)
+async def answer_task_handoff(
+    task_id: str,
+    request_id: str,
+    body: HandoffAnswer,
+    principal: Annotated[Principal, Depends(require(Permission.TASK_APPROVE))],
+) -> dict[str, Any]:
+    """Answers one permission request of the task's Code session (allow or deny)."""
+    from praxis.runtime.server import handoff
+    from praxis.security.audit import AuditLogger
+
+    task = await _load_task(task_id, principal, Permission.TASK_APPROVE)
+    started = handoff.lookup(task_id)
+    if started is None:
+        raise HTTPException(status_code=404, detail="this task has not handed anything to Code")
+    asked = next((p for p in handoff.pending(started) if p["id"] == request_id), None)
+    if asked is None or not handoff.answer(started, request_id, allow=body.allow):
+        raise HTTPException(status_code=404, detail="no pending permission request with that id")
+    store = PostgresStore(Settings())
+    try:
+        await AuditLogger(store).record(
+            principal=principal,
+            action="code:permission",
+            resource_type="task",
+            resource_id=task_id,
+            decision="allowed" if body.allow else "denied",
+            reason=f"{asked.get('tool')}: {asked.get('description') or asked.get('target')}",
+            detail={"session_id": started.session_id, "request": asked},
+            correlation_id=task.correlation_id,
+        )
+    finally:
+        await store.dispose()
+    return {"ok": True}
 
 
 @router.post("/tasks/{task_id}/cancel")
