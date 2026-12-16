@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleDashed, Hand, Loader2, Radio, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createTwoFilesPatch } from "diff";
+import { Check, CircleDashed, Hand, Loader2, Play, Radio, TerminalSquare, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Link, useParams } from "react-router";
-import { errorMessage } from "@/api/client";
-import { approveTask, cancelTask, clarifyTask } from "@/api/endpoints";
-import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type TaskState } from "@/api/types";
+import { Link, useNavigate, useParams } from "react-router";
+import { ApiError, errorMessage } from "@/api/client";
+import { answerTaskHandoff, approveTask, cancelTask, clarifyTask, getTaskHandoff, runTaskPlan } from "@/api/endpoints";
+import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type HandoffQuestion, type PlanStep, type TaskState } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { useToast } from "@/components/toast";
 import {
@@ -108,6 +109,133 @@ function PendingPanel({ taskId, pending }: { taskId: string; pending: PendingInp
   );
 }
 
+const HANDOFF_SKILL = "run_in_code_session";
+
+/** A proposed file edit as a unified diff, the way the Code page reviews it. */
+function editPreview(p: { path: string; before: string; after: string }): string {
+  const patch = createTwoFilesPatch(p.path, p.path, p.before ?? "", p.after ?? "", "", "", { context: 3 });
+  return patch.split("\n").slice(2).join("\n");
+}
+
+/** True while a step that hands work to a Code session is running. */
+function handoffRunning(t: TaskState): boolean {
+  if (TERMINAL.includes(t.status)) return false;
+  return (t.plan ?? []).some((step, i) => step.skill_name === HANDOFF_SKILL && t.checklist?.[i]?.status === "in_progress");
+}
+
+/** A finished plan that never executed (plan only, dry run, read only) and has something to run. */
+function runnablePlan(t: TaskState): PlanStep[] | null {
+  const plan = t.plan ?? [];
+  if (!TERMINAL.includes(t.status) || t.status === "cancelled" || t.mode === "execute" || !plan.length) return null;
+  return plan.some((step) => step.skill_name === "cannot_fulfil") ? null : plan;
+}
+
+/** A Code session's ask_user_question, answered from the Task page: one option per question. */
+function QuestionForm({ questions, picked, onPick, busy, onSend, onDecline }: {
+  questions: HandoffQuestion[];
+  picked: Record<string, string>;
+  onPick: (question: string, label: string) => void;
+  busy: boolean;
+  onSend: (answers: Record<string, string>) => void;
+  onDecline: () => void;
+}) {
+  const complete = questions.every((q) => picked[q.question]);
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      {questions.map((q) => (
+        <div key={q.question} className="stack" style={{ gap: 8 }}>
+          <p className="small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{q.question}</p>
+          <div className="row" role="group" aria-label={q.header || q.question}>
+            {q.options.map((o) => (
+              <Button key={o.label} size="sm" variant={picked[q.question] === o.label ? "primary" : undefined} aria-pressed={picked[q.question] === o.label} onClick={() => onPick(q.question, o.label)} title={o.description || undefined}>
+                {o.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="form-actions">
+        <Button variant="primary" busy={busy} disabled={!complete} onClick={() => onSend(Object.fromEntries(questions.map((q) => [q.question, picked[q.question]])))}>Send answer</Button>
+        <Button variant="danger" onClick={onDecline}>Decline</Button>
+      </div>
+    </div>
+  );
+}
+
+function HandoffCard({ taskId }: { taskId: string }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [error, setError] = useState<string | null>(null);
+  const handoff = useQuery({
+    queryKey: ["task-handoff", taskId],
+    queryFn: () => getTaskHandoff(taskId),
+    refetchInterval: 1500,
+    retry: false,
+  });
+  const [choices, setChoices] = useState<Record<string, Record<string, string>>>({});
+  const decide = useMutation({
+    mutationFn: ({ id, allow, answers }: { id: string; allow: boolean; answers?: Record<string, string> }) =>
+      answerTaskHandoff(taskId, id, allow, answers),
+    onSuccess: (_d, { allow, answers }) => {
+      setError(null);
+      toast({ tone: "ok", title: answers ? "Answer sent. The Code session continues." : allow ? "Allowed. The Code session continues." : "Denied. The Code session will not do it." });
+      handoff.refetch();
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+  const starting = handoff.isPending || (handoff.error instanceof ApiError && handoff.error.status === 404);
+  const h = handoff.data;
+  const allowed = can("task:approve");
+
+  return (
+    <Card title="Running in Code" className="pending-card">
+      <div className="stack">
+        <p className="small">
+          This step was handed to a Code session on this computer. The session asks before every change it makes, and nothing changes until you allow it.
+        </p>
+        {starting && <p className="meta">Starting the Code session…</p>}
+        {handoff.isError && !starting && <Notice tone="bad">{errorMessage(handoff.error)}</Notice>}
+        {h && !h.pending.length && <p className="meta">Working… it will ask here when it wants to change something.</p>}
+        {h?.pending.map((p) => {
+          const answerable = !p.kind || p.kind === "tool" || p.kind === "question";
+          const heading = p.proposal ? `The Code session asks to edit ${p.proposal.path}` : p.kind === "question" ? "The Code session has a question" : p.kind === "plan" ? "The Code session asks you to approve its plan" : "The Code session asks to run";
+          return (
+            <section key={p.id} className="stack" style={{ gap: 8 }} aria-label="Permission request">
+              <div className="row"><strong className="small">{heading}</strong>{p.tool && <span className="chip">{p.tool}</span>}</div>
+              {p.kind !== "question" && (
+                <CodeView value={p.proposal ? editPreview(p.proposal) : p.description || p.target || ""} maxHeight={p.proposal ? 320 : 200} />
+              )}
+              {p.kind === "question" && p.questions?.length && allowed ? (
+                <QuestionForm
+                  questions={p.questions}
+                  picked={choices[p.id] ?? {}}
+                  onPick={(q, label) => setChoices((c) => ({ ...c, [p.id]: { ...(c[p.id] ?? {}), [q]: label } }))}
+                  busy={decide.isPending && decide.variables?.id === p.id}
+                  onSend={(answers) => decide.mutate({ id: p.id, allow: true, answers })}
+                  onDecline={() => decide.mutate({ id: p.id, allow: false })}
+                />
+              ) : !answerable ? (
+                <Link className="btn btn-primary" to={`/code/${p.session_id}`}>Answer in Code</Link>
+              ) : allowed ? (
+                <div className="form-actions">
+                  <Button variant="primary" busy={decide.isPending && decide.variables?.id === p.id && decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: true })}>Allow</Button>
+                  <Button variant="danger" busy={decide.isPending && decide.variables?.id === p.id && !decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: false })}>Deny</Button>
+                </div>
+              ) : <Notice tone="warn">Your role cannot approve; ask an admin.</Notice>}
+            </section>
+          );
+        })}
+        {error && <Notice tone="bad">{error}</Notice>}
+        {h?.sessions.map((sid, i) => (
+          <Link key={sid} className="meta" style={{ display: "inline-flex", alignItems: "center", gap: 6 }} to={`/code/${sid}`}>
+            <TerminalSquare size={14} aria-hidden />Open {h.sessions.length > 1 ? `session ${i + 1}` : "the session"} in Code
+          </Link>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function ResultPanel({ task }: { task: TaskState }) {
   const r = task.result;
   if (!r) return null;
@@ -163,7 +291,17 @@ export default function TaskDetail() {
   const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const task = useTaskLive(taskId);
+  const run = useMutation({
+    mutationFn: () => runTaskPlan(taskId!),
+    onSuccess: (r) => {
+      toast({ tone: "ok", title: "Running this plan", detail: "Each step that changes something waits for your approval." });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      navigate(`/tasks/${r.task_id}`);
+    },
+    onError: (err) => toast({ tone: "bad", title: "Could not run the plan", detail: errorMessage(err) }),
+  });
   const cancel = useMutation({
     mutationFn: () => cancelTask(taskId!),
     onSuccess: (r) => {
@@ -188,6 +326,11 @@ export default function TaskDetail() {
             <span className="badge live" aria-live="polite" title="How this page receives updates">
               <Radio aria-hidden />{task.transport === "live" ? "Live" : task.transport === "polling" ? "Polling" : task.transport === "done" ? "Final" : "Connecting"}
             </span>
+            {runnablePlan(t) && can("task:create") && (
+              <Button variant="primary" busy={run.isPending} onClick={() => run.mutate()} title="Run exactly this plan in Execute mode; every change still waits for approval">
+                <Play size={16} aria-hidden />Run this plan
+              </Button>
+            )}
             {!finished && can("task:cancel") && <Button variant="danger" busy={cancel.isPending} onClick={() => cancel.mutate()}>Cancel task</Button>}
           </>
         }
@@ -201,6 +344,7 @@ export default function TaskDetail() {
       <div className="split">
         <div className="stack-lg">
           {t.pending_input && taskId && <PendingPanel taskId={taskId} pending={t.pending_input} />}
+          {taskId && handoffRunning(t) && can("code:execute") && <HandoffCard taskId={taskId} />}
           <ResultPanel task={t} />
           {t.ledger && <LedgerPanel ledger={t.ledger} />}
         </div>

@@ -122,6 +122,10 @@ class PermissionsSection(_Section):
     ask: list[str] = Field(default_factory=list)
     additional_dirs: list[str] = Field(default_factory=list)
     allow_bypass: bool = False  # `bypass` mode refuses to start unless this is true
+    # Strict: only built-in reads and bookkeeping run unasked - MCP and plugin tools ask
+    # even when trusted as read-only - and no permission_request hook may answer for the
+    # person. Set for sessions a platform Task hands work to (server/handoff.py).
+    strict: bool = False
     auto_mode: AutoModeSection = Field(default_factory=AutoModeSection)
     # What `ask` means when nobody can answer (headless runs, no UI attached).
     non_interactive: Literal["deny", "allow"] = "deny"

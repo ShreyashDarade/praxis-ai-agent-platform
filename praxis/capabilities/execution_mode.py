@@ -88,12 +88,19 @@ _MODE_DESCRIPTIONS: dict[ExecutionMode, str] = {
 def visible_skills(skills: list[Skill], mode: ExecutionMode) -> list[Skill]:
     """The skill set the Planner is allowed to see under `mode`.
 
-    Under any mode that cannot actually mutate, mutating skills are
-    *removed from the list entirely* rather than left visible with an
-    instruction not to use them - this is layer 1 of the two-layer
+    Under `read_only`, which executes steps but may not mutate, mutating
+    skills are *removed from the list entirely* rather than left visible
+    with an instruction not to use them - this is layer 1 of the two-layer
     enforcement described in the module docstring.
+
+    `plan_only` sees every skill: it executes no step at all (layer 2 stops
+    before the first one), so hiding mutating skills protected nothing and
+    only made the plan dishonest - a request that needs a change came back
+    as "cannot be done" instead of the plan that would do it. That plan is
+    what "Run this plan" later executes, each mutating step still pausing
+    for approval.
     """
-    if mode.allows_mutation or mode.simulates_mutation:
+    if mode.allows_mutation or mode.simulates_mutation or not mode.allows_execution:
         return list(skills)
     return [skill for skill in skills if skill.risk != "mutating"]
 

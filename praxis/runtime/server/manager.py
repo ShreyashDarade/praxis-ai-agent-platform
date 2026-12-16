@@ -139,6 +139,10 @@ class SessionManager:
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         self.registry_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
+    def tag(self, sid: str, **meta) -> None:
+        """Adds metadata to a session's registry entry (e.g. the Task that started it)."""
+        self._record(sid, **meta)
+
     def forget(self, sid: str) -> None:
         import json
 
@@ -169,7 +173,13 @@ class SessionManager:
             raise UnknownSession(f"no saved session '{sid}'")
         if sid in self._sessions:
             return self._sessions[sid]
-        return await self.create(entry.get("cwd"), entry.get("mode"), sid)
+        overrides = None
+        if entry.get("origin") == "task":
+            # A Task hand-off stays strict when it is reopened.
+            from praxis.runtime.server.handoff import STRICT_OVERRIDES
+
+            overrides = STRICT_OVERRIDES
+        return await self.create(entry.get("cwd"), entry.get("mode"), sid, overrides=overrides)
 
     @property
     def settings(self):

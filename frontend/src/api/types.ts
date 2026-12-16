@@ -50,9 +50,34 @@ export interface TaskState {
   status: TaskStatus;
   mode: ExecutionMode;
   checklist: ChecklistItem[];
+  plan?: PlanStep[];
   pending_input: PendingInput | null;
   result: ({ summary?: string; answer?: string; plan?: Json; error?: string } & Record<string, Json>) | null;
   ledger: Ledger | null;
+}
+export interface PlanStep { skill_name: string; args: Record<string, Json>; depends_on: number[] }
+export interface HandoffRequest {
+  id: string;
+  session_id: string;
+  tool?: string;
+  target?: string;
+  description?: string;
+  kind?: string; // tool | question | plan
+  proposal?: { path: string; before: string; after: string };
+  questions?: HandoffQuestion[];
+}
+export interface HandoffQuestion {
+  question: string;
+  header?: string;
+  multi_select?: boolean;
+  options: { label: string; description?: string }[];
+}
+export interface TaskHandoff {
+  task_id: string;
+  session_id: string;
+  sessions: string[];
+  turn: { status: string; final: string; error: string | null };
+  pending: HandoffRequest[];
 }
 export interface IntentRequest { text: string; mode: ExecutionMode; connector?: string | null }
 
