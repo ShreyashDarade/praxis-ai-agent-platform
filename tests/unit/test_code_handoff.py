@@ -145,11 +145,12 @@ async def _ready(value):
 
 class _FakePrompter:
     def __init__(self) -> None:
-        import asyncio
+        class _Waiting:
+            def done(self) -> bool:
+                return False
 
-        self.future = asyncio.get_running_loop().create_future()
-        self.pending = {"r1": self.future}
-        self.info = {"r1": {"tool": "bash", "target": "rm -rf X", "description": "d", "kind": "k"}}
+        self.pending = {"r1": _Waiting()}
+        self.info = {"r1": {"tool": "bash", "target": "rm -rf X", "description": "d", "kind": "tool"}}
         self.answers: list[Any] = []
 
     def respond(self, rid: str, answer: Any) -> bool:
@@ -227,7 +228,14 @@ async def test_pending_and_answer_go_through_the_session_prompter(fake_runtime) 
     manager = fake_runtime()
     h = await handoff.start("task-1", "delete it")
     assert handoff.pending(h) == [
-        {"id": "r1", "tool": "bash", "target": "rm -rf X", "description": "d", "kind": "k"}
+        {
+            "id": "r1",
+            "session_id": "sess-1",
+            "tool": "bash",
+            "target": "rm -rf X",
+            "description": "d",
+            "kind": "tool",
+        }
     ]
     assert handoff.answer(h, "r1", allow=False) is True
     assert manager.managed.prompter.answers[0].allow is False
@@ -675,3 +683,311 @@ async def test_cancel_stops_the_handoff_session(fake_runtime) -> None:
     assert cancelled == [True]
     assert manager.managed.prompter.answers[0].allow is False
     assert handoff.cancel("task-unknown") is False
+
+
+# --------------------------------------------------------------- Minor fixes
+
+
+def test_session_prompt_does_not_claim_the_owner_asked() -> None:
+    from praxis.runtime.server.handoff import session_prompt
+
+    text = session_prompt("delete it")
+    assert "owns this computer" not in text
+    assert "LAST line that starts with 'Outcome:'" in text
+
+
+@pytest.mark.asyncio
+async def test_outcome_is_read_from_the_last_outcome_line(fake_runtime) -> None:
+    fake_runtime(final="Outcome: done   (or: Outcome: not done)\n...\nOutcome: not done\nNo.")
+    with pytest.raises(RuntimeError, match="did not do it"):
+        await _skill().run(request="delete it", task_id="task-9")
+
+
+@pytest.mark.asyncio
+async def test_a_declined_request_means_not_done(fake_runtime) -> None:
+    manager = fake_runtime(final="Outcome: done\nDeleted it.")
+    manager.managed.events = [
+        {
+            "turn_id": "turn-1",
+            "kind": "permission_request",
+            "data": {"id": "r1", "description": "Remove-Item Xbox"},
+        },
+        {"turn_id": "turn-1", "kind": "permission_result", "data": {"id": "r1", "allowed": False}},
+    ]
+    with pytest.raises(RuntimeError, match="declined.*Remove-Item Xbox"):
+        await _skill().run(request="delete it", task_id="task-9")
+
+
+@pytest.mark.asyncio
+async def test_pending_carries_session_and_edit_proposal(fake_runtime) -> None:
+    from praxis.runtime.server import handoff
+
+    manager = fake_runtime()
+    h = await handoff.start("task-1", "fix the file")
+    manager.managed.events = [
+        {
+            "turn_id": "turn-1",
+            "kind": "permission_request",
+            "data": {"id": "r1", "proposal": {"path": "a.txt", "before": "a", "after": "b"}},
+        },
+    ]
+    (item,) = handoff.pending(h)
+    assert item["session_id"] == "sess-1"
+    assert item["proposal"] == {"path": "a.txt", "before": "a", "after": "b"}
+
+
+@pytest.mark.asyncio
+async def test_questions_are_answered_in_code_not_from_the_task_page(fake_runtime) -> None:
+    from praxis.runtime.server import handoff
+
+    manager = fake_runtime()
+    manager.managed.prompter.info["r1"]["kind"] = "question"
+    await handoff.start("task-1", "delete it")
+    with pytest.raises(ValueError, match="open the session in Code"):
+        handoff.answer_for_task("task-1", "r1", allow=True)
+    assert manager.managed.prompter.answers == []
+
+
+@pytest.mark.asyncio
+async def test_every_handoff_of_a_task_is_kept_and_old_ones_pruned(fake_runtime) -> None:
+    import time as _time
+
+    from praxis.runtime.server import handoff
+
+    manager = fake_runtime()
+    first = await handoff.start("task-1", "one")
+    second = await handoff.start("task-1", "two")
+    assert handoff.for_task("task-1") == [first, second]
+    assert handoff.lookup("task-1") == second
+    # Finished long ago: pruned on the next start.
+    handoff._prune(now=_time.time() + handoff._KEEP_SECONDS + 10)
+    assert handoff.for_task("task-1") == []
+    # Still running: kept, however old.
+    again = await handoff.start("task-2", "three")
+    manager.managed.turns["turn-1"]["status"] = "running"
+    handoff._prune(now=_time.time() + handoff._KEEP_SECONDS + 10)
+    assert handoff.for_task("task-2") == [again]
+
+
+def test_registration_reads_dotenv_when_the_environment_is_silent(tmp_path, monkeypatch) -> None:
+    from praxis.skills.run_in_code_session import code_runtime_enabled
+
+    monkeypatch.delenv("PRAXIS_CODE_API_ENABLED", raising=False)
+    monkeypatch.delenv("PRAXIS_AUTH_ENABLED", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert code_runtime_enabled() is False
+    (tmp_path / ".env").write_text("PRAXIS_CODE_API_ENABLED=true\nPRAXIS_AUTH_ENABLED=true\n")
+    assert code_runtime_enabled() is True
+    monkeypatch.setenv("PRAXIS_AUTH_ENABLED", "false")  # the environment wins
+    assert code_runtime_enabled() is False
+
+
+def test_the_handoff_name_is_never_synthesized() -> None:
+    from praxis.capabilities.registry import is_reserved_skill_name
+
+    assert is_reserved_skill_name("run_in_code_session")
+    assert not is_reserved_skill_name("query_weekly_signups")
+
+
+@pytest.mark.asyncio
+async def test_respawned_handoff_session_stays_strict(permissive_manager, monkeypatch) -> None:
+    from praxis.runtime.server.handoff import STRICT_OVERRIDES
+
+    manager, work = permissive_manager
+    seen: list = []
+
+    async def create(cwd=None, mode=None, resume=None, overrides=None):
+        seen.append((resume, overrides))
+        return "respawned"
+
+    manager.tag("sess-a", cwd=str(work), mode="default", origin="task", task_id="t")
+    manager.tag("sess-b", cwd=str(work), mode="default")
+    monkeypatch.setattr(manager, "create", create)
+    await manager.respawn("sess-a")
+    await manager.respawn("sess-b")
+    assert seen == [("sess-a", STRICT_OVERRIDES), ("sess-b", None)]
+
+
+# --------------------------------------------------------------- routes
+
+
+@pytest.fixture
+def api(monkeypatch):
+    """The tasks router with auth, the database and the orchestrator stubbed."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from praxis.api import dependencies
+    from praxis.api.routes import tasks as routes
+
+    state = SimpleNamespace(
+        rows={}, principal=Principal(tenant_id="t1", user_id="u1", roles=("admin",))
+    )
+
+    class _Session:
+        async def get(self, model, key):
+            return state.rows.get(key)
+
+    class _Store:
+        def __init__(self, *a, **k):
+            pass
+
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield _Session()
+
+        async def dispose(self):
+            return None
+
+    class _Audit:
+        calls: list = []
+
+        def __init__(self, *a, **k):
+            pass
+
+        async def record(self, **kw):
+            _Audit.calls.append(kw)
+
+        async def record_decision(self, **kw):
+            return None
+
+    for module in (dependencies, routes):
+        monkeypatch.setattr(module, "PostgresStore", _Store)
+        monkeypatch.setattr(module, "Settings", lambda: SimpleNamespace(execution_mode="inline"))
+    monkeypatch.setattr(dependencies, "AuditLogger", _Audit)
+    monkeypatch.setattr("praxis.security.audit.AuditLogger", _Audit)
+
+    class _Orch:
+        created: list = []
+        approve_error: Exception | None = None
+
+        async def create_task(self, text, **kw):
+            _Orch.created.append({"text": text, **kw})
+            return "new-task"
+
+        async def drive_task(self, task_id, **kw):
+            return task_id
+
+        async def resume_after_approval(self, task_id, approved, **kw):
+            if _Orch.approve_error:
+                raise _Orch.approve_error
+
+    monkeypatch.setattr(routes.container, "get_orchestrator", lambda: _Orch())
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[dependencies.current_principal] = lambda: state.principal
+    app.dependency_overrides[dependencies.get_settings] = lambda: SimpleNamespace()
+    state.client = TestClient(app)
+    state.orch = _Orch
+    state.audit = _Audit
+
+    def row(task_id, **kw):
+        base = dict(
+            id=task_id,
+            tenant_id="t1",
+            status="completed",
+            mode="plan_only",
+            plan=HANDOFF_PLAN,
+            intent_text="there is xbox folder on desktop delete it",
+            connector_name=None,
+            conversation_id="conv-1",
+            correlation_id="c1",
+        )
+        state.rows[task_id] = SimpleNamespace(**{**base, **kw})
+
+    state.row = row
+    return state
+
+
+def test_run_route_runs_the_stored_plan_in_its_conversation(api) -> None:
+    api.row("src")
+    response = api.client.post("/tasks/src/run")
+    assert response.status_code == 201, response.text
+    assert response.json()["task_id"] == "new-task"
+    (created,) = api.orch.created
+    assert created["plan"] == HANDOFF_PLAN
+    assert created["conversation_id"] == "conv-1"
+    assert created["mode"].value == "execute"
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"status": "running"}, 409),
+        ({"mode": "execute"}, 409),
+        ({"plan": [{"skill_name": "cannot_fulfil", "args": {}, "depends_on": []}]}, 409),
+        ({"tenant_id": "other"}, 404),
+    ],
+)
+def test_run_route_refuses(api, changes, code) -> None:
+    api.row("src", **changes)
+    assert api.client.post("/tasks/src/run").status_code == code
+    assert api.orch.created == [] or api.orch.created.clear() is None
+
+
+def test_approve_route_answers_403_when_the_step_needs_more(api) -> None:
+    api.row("t", status="awaiting_approval", mode="execute")
+    api.orch.approve_error = PermissionDeniedError(
+        "needs code:execute", permission="code:execute", principal="op"
+    )
+    try:
+        assert api.client.post("/tasks/t/approve", json={"approved": True}).status_code == 403
+    finally:
+        api.orch.approve_error = None
+
+
+def test_handoff_routes(api, fake_runtime) -> None:
+    import asyncio
+
+    from praxis.runtime.server import handoff
+
+    manager = fake_runtime()
+    api.row("t", status="running", mode="execute")
+    assert api.client.get("/tasks/t/handoff").status_code == 404
+    asyncio.run(handoff.start("t", "delete it"))
+    body = api.client.get("/tasks/t/handoff").json()
+    assert body["session_id"] == "sess-1"
+    assert [p["id"] for p in body["pending"]] == ["r1"]
+    assert body["sessions"] == ["sess-1"]
+    assert (
+        api.client.post("/tasks/t/handoff/permissions/nope", json={"allow": True}).status_code
+        == 404
+    )
+    ok = api.client.post("/tasks/t/handoff/permissions/r1", json={"allow": False})
+    assert ok.status_code == 200
+    assert manager.managed.prompter.answers[0].allow is False
+
+
+def test_handoff_answer_survives_an_audit_failure(api, fake_runtime) -> None:
+    import asyncio
+
+    from praxis.runtime.server import handoff
+
+    async def broken(self, **kw):
+        raise RuntimeError("audit store down")
+
+    api.audit.record = broken
+    manager = fake_runtime()
+    api.row("t", status="running", mode="execute")
+    asyncio.run(handoff.start("t", "delete it"))
+    assert (
+        api.client.post("/tasks/t/handoff/permissions/r1", json={"allow": True}).status_code == 200
+    )
+    assert manager.managed.prompter.answers[0].allow is True
+
+
+def test_handoff_routes_other_tenant_is_404(api, fake_runtime) -> None:
+    import asyncio
+
+    from praxis.runtime.server import handoff
+
+    fake_runtime()
+    api.row("t", status="running", mode="execute", tenant_id="other")
+    asyncio.run(handoff.start("t", "delete it"))
+    assert api.client.get("/tasks/t/handoff").status_code == 404
+    assert (
+        api.client.post("/tasks/t/handoff/permissions/r1", json={"allow": True}).status_code == 404
+    )

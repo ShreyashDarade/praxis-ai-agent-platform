@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createTwoFilesPatch } from "diff";
 import { Check, CircleDashed, Hand, Loader2, Play, Radio, TerminalSquare, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -110,6 +111,12 @@ function PendingPanel({ taskId, pending }: { taskId: string; pending: PendingInp
 
 const HANDOFF_SKILL = "run_in_code_session";
 
+/** A proposed file edit as a unified diff, the way the Code page reviews it. */
+function editPreview(p: { path: string; before: string; after: string }): string {
+  const patch = createTwoFilesPatch(p.path, p.path, p.before ?? "", p.after ?? "", "", "", { context: 3 });
+  return patch.split("\n").slice(2).join("\n");
+}
+
 /** True while a step that hands work to a Code session is running. */
 function handoffRunning(t: TaskState): boolean {
   if (TERMINAL.includes(t.status)) return false;
@@ -155,24 +162,30 @@ function HandoffCard({ taskId }: { taskId: string }) {
         {starting && <p className="meta">Starting the Code session…</p>}
         {handoff.isError && !starting && <Notice tone="bad">{errorMessage(handoff.error)}</Notice>}
         {h && !h.pending.length && <p className="meta">Working… it will ask here when it wants to change something.</p>}
-        {h?.pending.map((p) => (
-          <section key={p.id} className="stack" style={{ gap: 8 }} aria-label="Permission request">
-            <div className="row"><strong className="small">The Code session asks to run</strong>{p.tool && <span className="chip">{p.tool}</span>}</div>
-            <CodeView value={p.description || p.target || ""} maxHeight={200} />
-            {allowed ? (
-              <div className="form-actions">
-                <Button variant="primary" busy={decide.isPending && decide.variables?.id === p.id && decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: true })}>Allow</Button>
-                <Button variant="danger" busy={decide.isPending && decide.variables?.id === p.id && !decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: false })}>Deny</Button>
-              </div>
-            ) : <Notice tone="warn">Your role cannot approve; ask an admin.</Notice>}
-          </section>
-        ))}
+        {h?.pending.map((p) => {
+          const answerable = !p.kind || p.kind === "tool";
+          const heading = p.proposal ? `The Code session asks to edit ${p.proposal.path}` : p.kind === "question" ? "The Code session has a question" : p.kind === "plan" ? "The Code session asks you to approve its plan" : "The Code session asks to run";
+          return (
+            <section key={p.id} className="stack" style={{ gap: 8 }} aria-label="Permission request">
+              <div className="row"><strong className="small">{heading}</strong>{p.tool && <span className="chip">{p.tool}</span>}</div>
+              <CodeView value={p.proposal ? editPreview(p.proposal) : p.description || p.target || ""} maxHeight={p.proposal ? 320 : 200} />
+              {!answerable ? (
+                <Link className="btn btn-primary" to={`/code/${p.session_id}`}>Answer in Code</Link>
+              ) : allowed ? (
+                <div className="form-actions">
+                  <Button variant="primary" busy={decide.isPending && decide.variables?.id === p.id && decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: true })}>Allow</Button>
+                  <Button variant="danger" busy={decide.isPending && decide.variables?.id === p.id && !decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: false })}>Deny</Button>
+                </div>
+              ) : <Notice tone="warn">Your role cannot approve; ask an admin.</Notice>}
+            </section>
+          );
+        })}
         {error && <Notice tone="bad">{error}</Notice>}
-        {h && (
-          <Link className="meta" style={{ display: "inline-flex", alignItems: "center", gap: 6 }} to={`/code/${h.session_id}`}>
-            <TerminalSquare size={14} aria-hidden />Open the session in Code
+        {h?.sessions.map((sid, i) => (
+          <Link key={sid} className="meta" style={{ display: "inline-flex", alignItems: "center", gap: 6 }} to={`/code/${sid}`}>
+            <TerminalSquare size={14} aria-hidden />Open {h.sessions.length > 1 ? `session ${i + 1}` : "the session"} in Code
           </Link>
-        )}
+        ))}
       </div>
     </Card>
   );

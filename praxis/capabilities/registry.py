@@ -16,6 +16,20 @@ from __future__ import annotations
 from praxis.capabilities.skill import Skill
 
 _SKILLS: dict[str, Skill] = {}
+
+# The Task -> Code hand-off (`praxis.skills.run_in_code_session`). Registered only where
+# the Code runtime runs; elsewhere a plan naming it must fail, never have an LLM write a
+# skill by that name - synthesized code under this name would inherit none of the
+# hand-off's guarantees (its approver permission, its strict session).
+HANDOFF_SKILL_NAME = "run_in_code_session"
+_RESERVED = frozenset({HANDOFF_SKILL_NAME})
+
+
+def is_reserved_skill_name(name: str) -> bool:
+    """A name only the hand-written skill may carry; never synthesized."""
+    return name in _RESERVED
+
+
 _DISCOVERED = False
 
 
