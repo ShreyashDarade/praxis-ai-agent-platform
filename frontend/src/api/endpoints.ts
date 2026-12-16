@@ -27,8 +27,16 @@ export const listTasks = (q: { status?: string; conversation_id?: string; limit?
 export const getTask = (id: string) => api<T.TaskState>(`/tasks/${encodeURIComponent(id)}`);
 export const createIntent = (body: T.IntentRequest) =>
   api<{ task_id: string; status?: string }>("/intent", { method: "POST", body });
+// No client timeout: the server runs the approved step inside this request, and a
+// step handed to a Code session waits for the person to answer its prompts.
 export const approveTask = (id: string, approved: boolean) =>
-  api<Record<string, T.Json>>(`/tasks/${encodeURIComponent(id)}/approve`, { method: "POST", body: { approved } });
+  api<Record<string, T.Json>>(`/tasks/${encodeURIComponent(id)}/approve`, { method: "POST", body: { approved }, timeoutMs: null });
+/** Runs a finished plan-only / dry-run / read-only plan as-is, as a new Execute task. */
+export const runTaskPlan = (id: string) =>
+  api<{ task_id: string; status?: string; source_task_id: string }>(`/tasks/${encodeURIComponent(id)}/run`, { method: "POST", timeoutMs: 120_000 });
+export const getTaskHandoff = (id: string) => api<T.TaskHandoff>(`/tasks/${encodeURIComponent(id)}/handoff`);
+export const answerTaskHandoff = (id: string, requestId: string, allow: boolean) =>
+  api<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}/handoff/permissions/${encodeURIComponent(requestId)}`, { method: "POST", body: { allow } });
 export const clarifyTask = (id: string, answer: string) =>
   api<Record<string, T.Json>>(`/tasks/${encodeURIComponent(id)}/clarify`, { method: "POST", body: { answer } });
 export const cancelTask = (id: string) =>
