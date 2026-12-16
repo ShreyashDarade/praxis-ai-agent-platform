@@ -694,6 +694,8 @@ def test_session_prompt_does_not_claim_the_owner_asked() -> None:
     text = session_prompt("delete it")
     assert "owns this computer" not in text
     assert "LAST line that starts with 'Outcome:'" in text
+    # The permission prompt is the confirmation; a question would strand the Task page.
+    assert "do not ask a separate question to confirm" in text
 
 
 @pytest.mark.asyncio
