@@ -329,3 +329,60 @@ def test_preset_plan_only_on_a_fresh_task() -> None:
     assert preset_plan(status="pending", plan=[]) is None
     # A retry re-plans: by then the row is no longer pending.
     assert preset_plan(status="failed", plan=HANDOFF_PLAN) is None
+
+
+# --------------------------------------------------------------- Final fix
+
+
+@pytest.mark.asyncio
+async def test_resumed_approval_does_not_leave_task_awaiting(monkeypatch) -> None:
+    """On resume LangGraph replays the paused node from its start, which re-marks the
+    task `awaiting_approval`. Once the decision is in, the task must read `running`
+    again: a hand-off step runs for minutes, and a stale 'Waiting for your approval'
+    card would offer a second approval of a step that is already running."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from praxis.core.execution_graph import PlanStep
+    from praxis.orchestration import approvals
+
+    row = SimpleNamespace(
+        checklist=[{"content": "s", "status": "pending", "reason": None}],
+        status="running",
+        pending_input=None,
+    )
+
+    class _Session:
+        async def get(self, model, key):
+            return row
+
+        async def commit(self):
+            return None
+
+    class _Store:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield _Session()
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(approvals, "create_pending_approval", _noop)
+    monkeypatch.setattr(approvals, "verify_approval_binding", _noop)
+    monkeypatch.setattr(approvals, "interrupt", lambda payload: {"approved": True})
+
+    class _Orch(approvals.ApprovalMixin):
+        _approval_ttl_seconds = 60
+        _store = _Store()
+
+        async def _publish_state(self, task):
+            return None
+
+    context = SimpleNamespace(principal=Principal(tenant_id="t1", user_id="u1", roles=("admin",)))
+    approved = await _Orch()._await_approval(
+        "task-1", context, 0, PlanStep(skill_name="run_in_code_session", args={}), {}
+    )
+    assert approved is True
+    assert row.status == "running"
+    assert row.pending_input is None
+    assert row.checklist[0]["status"] != "awaiting_approval"
