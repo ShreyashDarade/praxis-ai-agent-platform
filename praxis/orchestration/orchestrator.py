@@ -51,6 +51,7 @@ error before anything runs.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 from typing import Any
@@ -447,12 +448,13 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
           `_planner_accepts_prior_failures`), because re-planning blind
           reproduces the identical plan by construction.
         """
-        ledger = Ledger(task_id)
-        self._ledgers[task_id] = ledger
-        try:
-            return await self._drive_with_ledger(task_id, ledger, principal=principal)
-        finally:
-            self._ledgers.pop(task_id, None)
+        with self._drive_slot(task_id):
+            ledger = Ledger(task_id)
+            self._ledgers[task_id] = ledger
+            try:
+                return await self._drive_with_ledger(task_id, ledger, principal=principal)
+            finally:
+                self._ledgers.pop(task_id, None)
 
     async def _drive_with_ledger(
         self, task_id: str, ledger: Ledger, *, principal: Principal
@@ -1086,6 +1088,11 @@ class Orchestrator(StepExecutionMixin, ApprovalMixin, EpisodicMemoryMixin):
             _logger.info("task_cancelled", task_id=task_id, by=principal.describe())
 
         await self._release_thread(task_id)
+        # A step handed to a Code session keeps working (and asking) until told to stop.
+        with contextlib.suppress(Exception):
+            from praxis.runtime.server import handoff
+
+            handoff.cancel(task_id)
         return True
 
     async def replay_history(self, task_id: str) -> list[dict[str, Any]]:

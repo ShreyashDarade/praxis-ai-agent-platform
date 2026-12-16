@@ -6,6 +6,7 @@ A mixin of `Orchestrator`: it relies on the state that `Orchestrator.__init__` s
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import structlog
@@ -144,8 +145,9 @@ class ApprovalMixin:
 
         # Idempotent by construction (`idempotency_key`), which matters
         # precisely because this runs again on every replay.
+        task = None
         async with self._store.session() as session:
-            await create_pending_approval(
+            record = await create_pending_approval(
                 session,
                 request=ApprovalRequest(
                     task_id=task_id,
@@ -156,52 +158,45 @@ class ApprovalMixin:
                 tenant_id=context.principal.tenant_id,
                 ttl_seconds=self._approval_ttl,
             )
-            task = await session.get(Task, task_id)
-            if task is not None:
-                checklist = [dict(item) for item in task.checklist]
-                if index < len(checklist):
-                    checklist[index] = {**checklist[index], "status": "awaiting_approval"}
-                    task.checklist = checklist
-                task.status = "awaiting_approval"
-                task.pending_input = pending.to_dict()
+            # A replay of a step whose decision is already recorded - LangGraph re-runs
+            # every paused node from its start on resume - must not re-mark the task as
+            # waiting: that rewrote `pending_input` over another paused step's card, and
+            # left a long-running step (a Code hand-off) showing "Waiting for your
+            # approval" while it ran.
+            decided = getattr(record, "decided_at", None) is not None
+            if not decided:
+                task = await session.get(Task, task_id)
+                if task is not None:
+                    checklist = [dict(item) for item in task.checklist]
+                    if index < len(checklist):
+                        checklist[index] = {**checklist[index], "status": "awaiting_approval"}
+                        task.checklist = checklist
+                    task.status = "awaiting_approval"
+                    # The step travels with the card, so approving acts on the step
+                    # the person is looking at (`_approval_target`).
+                    task.pending_input = {**pending.to_dict(), "step_index": index}
             await session.commit()
         if task is not None:
             await self._publish_state(task)
 
-        # Pauses the graph here. On resume this whole function runs
-        # again and `interrupt` returns the resume payload instead.
-        #
-        # `step_index` travels in the payload so `resume_after_approval`
-        # can resume THIS interrupt specifically. That matters when two
-        # mutating steps pause in the same superstep: approving one
-        # must not blanket-approve the other, because each mutating
-        # action needs its own human decision.
-        decision = interrupt({**pending.to_dict(), "step_index": index})
-        approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
-
-        # Reaching here means a decision arrived (a fresh pause never returns from
-        # `interrupt`). The replay above has just re-marked the task as waiting;
-        # undo that, or a long step - a Code hand-off waits on a person for
-        # minutes - runs under a stale "Waiting for your approval" that invites a
-        # second approval of a step already running.
-        async with self._store.session() as session:
-            task = await session.get(Task, task_id)
-            if task is not None:
-                checklist = [dict(item) for item in task.checklist]
-                if index < len(checklist) and checklist[index].get("status") == "awaiting_approval":
-                    checklist[index] = {**checklist[index], "status": "pending"}
-                    task.checklist = checklist
-                # Another step paused in the same superstep still waits on its own
-                # decision: leave the task showing that one.
-                others_waiting = any(
-                    item.get("status") == "awaiting_approval" for item in checklist
-                )
-                if task.status == "awaiting_approval" and not others_waiting:
-                    task.status = "running"
-                    task.pending_input = None
-                await session.commit()
-        if task is not None:
-            await self._publish_state(task)
+        if decided:
+            # The decision is the durable, identity-bound record for exactly these
+            # arguments (the action hash is part of its key), not the resume payload.
+            approved = bool(record.approved)
+        else:
+            # Pauses the graph here. On resume this whole function runs
+            # again and `interrupt` returns the resume payload instead.
+            #
+            # `step_index` travels in the payload so `resume_after_approval`
+            # can resume THIS interrupt specifically. That matters when two
+            # mutating steps pause in the same superstep: approving one
+            # must not blanket-approve the other, because each mutating
+            # action needs its own human decision.
+            decision = interrupt({**pending.to_dict(), "step_index": index})
+            approved = (
+                bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
+            )
+            await self._clear_waiting(task_id, index)
 
         if approved:
             # Re-verify at resume time (Prompt §8: "Recheck
@@ -251,7 +246,18 @@ class ApprovalMixin:
     async def resume_after_approval(
         self, task_id: str, approved: bool, *, principal: Principal = SYSTEM_PRINCIPAL
     ) -> None:
-        """Records `principal`'s decision and resumes (or aborts) the task."""
+        """Records `principal`'s decision and resumes (or aborts) the task.
+
+        Refused (`ValueError`) while another drive of the same task is in flight
+        (`_drive_slot`); checked before the decision is recorded, so a refused click
+        decides nothing.
+        """
+        with self._drive_slot(task_id):
+            await self._resume_after_approval(task_id, approved, principal=principal)
+
+    async def _resume_after_approval(
+        self, task_id: str, approved: bool, *, principal: Principal
+    ) -> None:
         async with self._store.session() as session:
             task = await session.get(Task, task_id)
             if task is None:
@@ -260,7 +266,7 @@ class ApprovalMixin:
                 raise ValueError(
                     f"task '{task_id}' is not awaiting approval (status: '{task.status}')"
                 )
-            step_index = self._paused_index(task)
+            step_index = self._approval_target(task)
 
             # Authorization is rechecked HERE, at the point of action,
             # not only at the HTTP boundary (brief §8: "Recheck
@@ -393,6 +399,61 @@ class ApprovalMixin:
             return self._skills.get_skill(str(plan[step_index].get("skill_name")))
         except KeyError:
             return None
+
+    async def _clear_waiting(self, task_id: str, index: int) -> None:
+        """Marks step `index` as no longer waiting once its decision arrived.
+
+        The task reads `running` again unless another step still waits on its own
+        decision, in which case that step's card stays up.
+        """
+        async with self._store.session() as session:
+            task = await session.get(Task, task_id)
+            if task is None:
+                return
+            checklist = [dict(item) for item in task.checklist]
+            if index < len(checklist) and checklist[index].get("status") == "awaiting_approval":
+                checklist[index] = {**checklist[index], "status": "pending"}
+                task.checklist = checklist
+            others_waiting = any(item.get("status") == "awaiting_approval" for item in checklist)
+            if task.status == "awaiting_approval" and not others_waiting:
+                task.status = "running"
+                task.pending_input = None
+            await session.commit()
+        await self._publish_state(task)
+
+    @staticmethod
+    def _approval_target(task: Task) -> int:
+        """The step an approval decides: the one its card shows, while that step waits."""
+        shown = (task.pending_input or {}).get("step_index")
+        checklist = task.checklist or []
+        if (
+            isinstance(shown, int)
+            and 0 <= shown < len(checklist)
+            and checklist[shown].get("status") == "awaiting_approval"
+        ):
+            return shown
+        return ApprovalMixin._paused_index(task)
+
+    @contextlib.contextmanager
+    def _drive_slot(self, task_id: str):
+        """One drive of a task at a time, in this process.
+
+        Two concurrent resumes of one task's graph each come back "paused" on the
+        other's interrupt, and neither settles the task, which then stays `running`
+        forever. A Code hand-off step keeps its drive open for minutes, so a second
+        approval during it is a realistic click, and it is refused instead.
+        """
+        driving = self.__dict__.setdefault("_driving_tasks", set())
+        if task_id in driving:
+            raise ValueError(
+                f"another step of task '{task_id}' is still running; approve this one "
+                "when it finishes"
+            )
+        driving.add(task_id)
+        try:
+            yield
+        finally:
+            driving.discard(task_id)
 
     @staticmethod
     def _paused_index(task: Task) -> int:

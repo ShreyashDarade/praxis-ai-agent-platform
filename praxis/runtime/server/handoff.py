@@ -151,6 +151,18 @@ def pending(handoff: Handoff) -> list[dict[str, Any]]:
     ]
 
 
+def cancel(task_id: str) -> bool:
+    """Stops the Code turn a cancelled Task started, and declines what it is asking."""
+    started = _BY_TASK.get(task_id)
+    if started is None:
+        return False
+    for request in pending(started):
+        answer(started, request["id"], allow=False)
+    with contextlib.suppress(Exception):
+        _manager().get(started.session_id).agent.cancel()
+    return True
+
+
 def answer(handoff: Handoff, request_id: str, *, allow: bool) -> bool:
     """Answers one permission request, exactly as the Code page would."""
     try:
