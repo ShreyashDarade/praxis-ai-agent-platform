@@ -309,3 +309,4 @@ def code(ctx: typer.Context) -> None:
 
 if __name__ == "__main__":
     app()
+
