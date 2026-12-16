@@ -139,6 +139,10 @@ class SessionManager:
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         self.registry_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
+    def tag(self, sid: str, **meta) -> None:
+        """Adds metadata to a session's registry entry (e.g. the Task that started it)."""
+        self._record(sid, **meta)
+
     def forget(self, sid: str) -> None:
         import json
 
