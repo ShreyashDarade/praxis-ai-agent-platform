@@ -47,6 +47,11 @@ class Skill(abc.ABC):
     risk: Risk
     inputs: dict[str, str]
     outputs: dict[str, str]
+    # A permission the person approving this skill's step must hold, on top of
+    # `task:approve` (a `praxis.security.policy.Permission` value). For a skill
+    # whose approval hands out a stronger right than approving a task step -
+    # `run_in_code_session` starts a local shell session, which is `code:execute`.
+    approver_permission: str | None = None
 
     @abc.abstractmethod
     async def run(self, **kwargs: Any) -> Any: ...

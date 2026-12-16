@@ -47,7 +47,7 @@ from praxis.security.authentication import (
     authenticate_api_key,
     extract_credential,
 )
-from praxis.security.policy import Permission
+from praxis.security.policy import Permission, PermissionDeniedError
 from praxis.security.principal import SYSTEM_PRINCIPAL, Principal
 
 router = APIRouter()
@@ -346,6 +346,10 @@ async def approve_task(
         # Refusing with 409 (not executing "close enough") is the whole
         # point of binding the approval to the exact arguments.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionDeniedError as exc:
+        # The step asks more of its approver than `task:approve` (e.g. a
+        # Code hand-off needs `code:execute`).
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         # Not currently awaiting approval (wrong status, unknown to this
         # process, ...) - a conflict with the resource's current state,

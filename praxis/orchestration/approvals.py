@@ -16,6 +16,7 @@ from praxis.capabilities.execution_mode import (
     ExecutionMode,
 )
 from praxis.capabilities.publication import SkillStatus
+from praxis.capabilities.skill import Skill
 from praxis.config import Settings
 from praxis.core.execution_graph import PlanStep
 from praxis.orchestration.checkpoint import PraxisCheckpointSaver
@@ -33,6 +34,28 @@ from praxis.security.policy import Permission, policy_engine
 from praxis.security.principal import SYSTEM_PRINCIPAL, Principal
 
 _logger = structlog.get_logger(__name__)
+
+
+def authorize_skill_approver(
+    principal: Principal, skill: Skill | None, *, task_id: str, tenant_id: str
+) -> None:
+    """Raises unless `principal` holds the extra permission `skill` asks of its approver.
+
+    `task:approve` lets a person approve a step; some steps hand out more than that.
+    Approving `run_in_code_session` starts a local shell session, which only someone
+    with `code:execute` may do - without this check an operator could reach the
+    admin-only Code runtime by approving a task step.
+    """
+    needed = getattr(skill, "approver_permission", None) if skill is not None else None
+    if not needed:
+        return
+    policy_engine.authorize(
+        principal,
+        Permission(needed),
+        resource_type="task",
+        resource_id=task_id,
+        resource_tenant_id=tenant_id,
+    )
 
 
 class ApprovalMixin:
@@ -235,6 +258,14 @@ class ApprovalMixin:
                     resource_id=task_id,
                     resource_tenant_id=task.tenant_id,
                 )
+                # Only an approval needs it: denying a step grants nothing.
+                if approved:
+                    authorize_skill_approver(
+                        principal,
+                        self._paused_skill(task, step_index),
+                        task_id=task_id,
+                        tenant_id=task.tenant_id,
+                    )
             except PermissionError as exc:
                 await self._audit.record(
                     principal=principal,
@@ -328,6 +359,16 @@ class ApprovalMixin:
             if value.get("step_index") == step_index:
                 return {item.id: decision}
         return decision
+
+    def _paused_skill(self, task: Task, step_index: int) -> Skill | None:
+        """The registered skill the paused step calls, or None if it has none."""
+        plan = task.plan or []
+        if step_index >= len(plan):
+            return None
+        try:
+            return self._skills.get_skill(str(plan[step_index].get("skill_name")))
+        except KeyError:
+            return None
 
     @staticmethod
     def _paused_index(task: Task) -> int:
