@@ -304,6 +304,8 @@ async def get_task(
         "status": task.status,
         "mode": task.mode,
         "checklist": task.checklist,
+        # The stored steps (skill and arguments); what "Run this plan" executes.
+        "plan": task.plan or [],
         "pending_input": task.pending_input,
         "result": task.result,
         # Every attempt, each step as a claim with a verdict and its

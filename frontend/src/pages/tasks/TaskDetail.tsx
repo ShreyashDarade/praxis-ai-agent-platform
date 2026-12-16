@@ -1,10 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleDashed, Hand, Loader2, Radio, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, CircleDashed, Hand, Loader2, Play, Radio, TerminalSquare, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Link, useParams } from "react-router";
-import { errorMessage } from "@/api/client";
-import { approveTask, cancelTask, clarifyTask } from "@/api/endpoints";
-import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type TaskState } from "@/api/types";
+import { Link, useNavigate, useParams } from "react-router";
+import { ApiError, errorMessage } from "@/api/client";
+import { answerTaskHandoff, approveTask, cancelTask, clarifyTask, getTaskHandoff, runTaskPlan } from "@/api/endpoints";
+import { TERMINAL, type ChecklistItem, type Json, type Ledger, type PendingInput, type PlanStep, type TaskState } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { useToast } from "@/components/toast";
 import {
@@ -108,6 +108,72 @@ function PendingPanel({ taskId, pending }: { taskId: string; pending: PendingInp
   );
 }
 
+const HANDOFF_SKILL = "run_in_code_session";
+
+/** True while a step that hands work to a Code session is running. */
+function handoffRunning(t: TaskState): boolean {
+  if (TERMINAL.includes(t.status)) return false;
+  return (t.plan ?? []).some((step, i) => step.skill_name === HANDOFF_SKILL && t.checklist?.[i]?.status === "in_progress");
+}
+
+/** A finished plan that never executed (plan only, dry run, read only) and has something to run. */
+function runnablePlan(t: TaskState): PlanStep[] | null {
+  const plan = t.plan ?? [];
+  if (!TERMINAL.includes(t.status) || t.status === "cancelled" || t.mode === "execute" || !plan.length) return null;
+  return plan.some((step) => step.skill_name === "cannot_fulfil") ? null : plan;
+}
+
+function HandoffCard({ taskId }: { taskId: string }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [error, setError] = useState<string | null>(null);
+  const handoff = useQuery({
+    queryKey: ["task-handoff", taskId],
+    queryFn: () => getTaskHandoff(taskId),
+    refetchInterval: 1500,
+    retry: false,
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, allow }: { id: string; allow: boolean }) => answerTaskHandoff(taskId, id, allow),
+    onSuccess: (_d, { allow }) => {
+      setError(null);
+      toast({ tone: "ok", title: allow ? "Allowed. The Code session continues." : "Denied. The Code session will not do it." });
+      handoff.refetch();
+    },
+    onError: (err) => setError(errorMessage(err)),
+  });
+  const starting = handoff.isPending || (handoff.error instanceof ApiError && handoff.error.status === 404);
+  const h = handoff.data;
+  const allowed = can("task:approve");
+
+  return (
+    <Card title="Running in Code" className="pending-card">
+      <div className="stack">
+        <p className="small">
+          This step was handed to a Code session on this computer. The session asks before every change it makes, and nothing changes until you allow it.
+        </p>
+        {starting && <p className="meta">Starting the Code session…</p>}
+        {handoff.isError && !starting && <Notice tone="bad">{errorMessage(handoff.error)}</Notice>}
+        {h && !h.pending.length && <p className="meta">Working… it will ask here when it wants to change something.</p>}
+        {h?.pending.map((p) => (
+          <section key={p.id} className="stack" style={{ gap: 8 }} aria-label="Permission request">
+            <div className="row"><strong className="small">The Code session asks to run</strong>{p.tool && <span className="chip">{p.tool}</span>}</div>
+            <CodeView value={p.description || p.target || ""} maxHeight={200} />
+            {allowed ? (
+              <div className="form-actions">
+                <Button variant="primary" busy={decide.isPending && decide.variables?.id === p.id && decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: true })}>Allow</Button>
+                <Button variant="danger" busy={decide.isPending && decide.variables?.id === p.id && !decide.variables.allow} onClick={() => decide.mutate({ id: p.id, allow: false })}>Deny</Button>
+              </div>
+            ) : <Notice tone="warn">Your role cannot approve; ask an admin.</Notice>}
+          </section>
+        ))}
+        {error && <Notice tone="bad">{error}</Notice>}
+        {h && <Link className="meta" to={`/code/${h.session_id}`}><TerminalSquare size={14} aria-hidden /> Open the session in Code</Link>}
+      </div>
+    </Card>
+  );
+}
+
 function ResultPanel({ task }: { task: TaskState }) {
   const r = task.result;
   if (!r) return null;
@@ -163,7 +229,17 @@ export default function TaskDetail() {
   const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const task = useTaskLive(taskId);
+  const run = useMutation({
+    mutationFn: () => runTaskPlan(taskId!),
+    onSuccess: (r) => {
+      toast({ tone: "ok", title: "Running this plan", detail: "Each step that changes something waits for your approval." });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      navigate(`/tasks/${r.task_id}`);
+    },
+    onError: (err) => toast({ tone: "bad", title: "Could not run the plan", detail: errorMessage(err) }),
+  });
   const cancel = useMutation({
     mutationFn: () => cancelTask(taskId!),
     onSuccess: (r) => {
@@ -188,6 +264,11 @@ export default function TaskDetail() {
             <span className="badge live" aria-live="polite" title="How this page receives updates">
               <Radio aria-hidden />{task.transport === "live" ? "Live" : task.transport === "polling" ? "Polling" : task.transport === "done" ? "Final" : "Connecting"}
             </span>
+            {runnablePlan(t) && can("task:create") && (
+              <Button variant="primary" busy={run.isPending} onClick={() => run.mutate()} title="Run exactly this plan in Execute mode; every change still waits for approval">
+                <Play size={16} aria-hidden />Run this plan
+              </Button>
+            )}
             {!finished && can("task:cancel") && <Button variant="danger" busy={cancel.isPending} onClick={() => cancel.mutate()}>Cancel task</Button>}
           </>
         }
@@ -201,6 +282,7 @@ export default function TaskDetail() {
       <div className="split">
         <div className="stack-lg">
           {t.pending_input && taskId && <PendingPanel taskId={taskId} pending={t.pending_input} />}
+          {taskId && handoffRunning(t) && can("code:execute") && <HandoffCard taskId={taskId} />}
           <ResultPanel task={t} />
           {t.ledger && <LedgerPanel ledger={t.ledger} />}
         </div>
