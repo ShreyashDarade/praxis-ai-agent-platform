@@ -64,12 +64,25 @@ impl Core {
     }
 }
 
+/// Tauri reports the install folder as a verbatim path (`\\?\C:\...`). In that form
+/// Windows takes every character literally, so a `/` inside it is not a separator and
+/// Python code that joins paths with `/` (template loaders, for one) finds nothing.
+/// Hand Python the ordinary form; leave UNC verbatim paths (`\\?\UNC\...`) alone.
+fn plain(path: PathBuf) -> PathBuf {
+    let stripped = path
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .filter(|rest| !rest.starts_with("UNC\\"))
+        .map(PathBuf::from);
+    stripped.unwrap_or(path)
+}
+
 fn locate_runtime(app: &tauri::AppHandle) -> (PathBuf, Option<String>) {
     // Development: PRAXIS_DESKTOP_PYTHON / PRAXIS_DESKTOP_PYTHONPATH point at a checkout.
     if let Ok(python) = std::env::var("PRAXIS_DESKTOP_PYTHON") {
         return (PathBuf::from(python), std::env::var("PRAXIS_DESKTOP_PYTHONPATH").ok());
     }
-    let res = app.path().resource_dir().unwrap_or_default();
+    let res = plain(app.path().resource_dir().unwrap_or_default());
     let python = res.join("runtime").join("python.exe");
     let app_dir = res.join("runtime").join("app");
     (python, Some(app_dir.to_string_lossy().into_owned()))
@@ -81,7 +94,7 @@ fn ensure_unpacked(app: &tauri::AppHandle, python: &std::path::Path, core: &Arc<
     if python.exists() || std::env::var("PRAXIS_DESKTOP_PYTHON").is_ok() {
         return;
     }
-    let res = app.path().resource_dir().unwrap_or_default();
+    let res = plain(app.path().resource_dir().unwrap_or_default());
     let zip = res.join("runtime.zip");
     if !zip.exists() {
         return;

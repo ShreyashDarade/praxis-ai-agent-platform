@@ -345,3 +345,13 @@ button.ctx:hover { background: var(--surface); }
 .status-dot.ok { background: var(--accent); }
 .host-event { padding: 4px 8px; border-left: 2px solid var(--line); }
 .host-event.flagged { border-left-color: var(--bad, #b42318); }
+
+/* Settings: the guided AI model card (key first, then the key's models). */
+.setup-card .setup-status { margin: 0; color: var(--ink-2); }
+.setup-card .setup-step { margin: 6px 0 0; font-size: var(--fs-body); font-weight: 600; }
+.setup-advanced summary, .more-keys summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 8px; }
+.more-keys[open] summary { margin-bottom: 8px; }
+.setup-advanced summary::before, .more-keys summary::before { content: "▸"; color: var(--ink-3); transition: transform 120ms ease; }
+.setup-advanced[open] summary::before, .more-keys[open] summary::before { transform: rotate(90deg); }
+.setup-advanced summary::-webkit-details-marker, .more-keys summary::-webkit-details-marker { display: none; }
+@media (prefers-reduced-motion: reduce) { .setup-advanced summary::before, .more-keys summary::before { transition: none; } }

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 FILLED: set[str] = set()  # variables this process filled from stored keys
+OVERRIDDEN: dict[str, str] = {}  # the person's own value of a variable a saved key replaced
 
 PROVIDER_ENV = {
     "openai": "OPENAI_API_KEY",
