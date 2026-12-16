@@ -77,7 +77,11 @@ async def list_models(provider: str, key: str, *, base_url: str | None = None, h
         rows.sort(key=lambda m: (-int(m["created"] or 0), m["id"]))
     else:
         rows = [
-            {"id": m["id"], "name": m.get("display_name") or m["id"], "created": m.get("created_at", "")}
+            {
+                "id": m["id"],
+                "name": m.get("display_name") or m["id"],
+                "created": m.get("created_at", ""),
+            }
             for m in data
             if m.get("id")
         ]
