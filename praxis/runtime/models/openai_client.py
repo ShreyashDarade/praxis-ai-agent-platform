@@ -77,6 +77,10 @@ def to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+# Models that refused reasoning together with function tools: they get "none" with tools.
+_NO_EFFORT_WITH_TOOLS: set[str] = set()
+
+
 class OpenAIModel(ModelClient):
     def __init__(self, config: ModelSection, env: dict[str, str] | None = None) -> None:
         import openai
@@ -112,7 +116,9 @@ class OpenAIModel(ModelClient):
             "xhigh": "high",
             "max": "high",
         }.get(self._config.effort or "")
-        if effort:
+        if request.tools and self._config.name in _NO_EFFORT_WITH_TOOLS:
+            params["reasoning_effort"] = "none"
+        elif effort:
             params["reasoning_effort"] = effort
         if self._config.temperature is not None:
             params["temperature"] = self._config.temperature
@@ -120,7 +126,21 @@ class OpenAIModel(ModelClient):
         text: list[str] = []
         calls: dict[int, dict[str, str]] = {}
         usage, finish = Usage(), "stop"
-        async for chunk in await self._client.chat.completions.create(**params):
+        try:
+            response = await self._client.chat.completions.create(**params)
+        except Exception as exc:  # noqa: BLE001 - only the one refusal below is retried
+            # Some models (gpt-6-luna) reason by default and refuse reasoning together
+            # with function tools on Chat Completions. Nothing has streamed yet, so ask
+            # again with reasoning_effort "none", and do so for this model from now on.
+            message = str(exc)
+            if not request.tools or params.get("reasoning_effort") == "none" or (
+                "reasoning_effort" not in message
+            ):
+                raise
+            _NO_EFFORT_WITH_TOOLS.add(self._config.name)
+            params["reasoning_effort"] = "none"
+            response = await self._client.chat.completions.create(**params)
+        async for chunk in response:
             if chunk.usage:
                 usage = Usage(chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
             for choice in chunk.choices:
