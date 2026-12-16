@@ -150,4 +150,3 @@ def answer(handoff: Handoff, request_id: str, *, allow: bool) -> bool:
         return False
     message = "" if allow else "the person declined this in the Tasks page"
     return prompter.respond(request_id, Answer(allow, message=message))
-

@@ -80,8 +80,11 @@ class RunInCodeSessionSkill(Skill):
                 "and PRAXIS_AUTH_ENABLED are set)"
             )
         task_id = str(kwargs.get("task_id") or "")
-        timeout = getattr(getattr(getattr(manager, "settings", None), "server", None),
-                          "permission_timeout_seconds", 300)
+        timeout = getattr(
+            getattr(getattr(manager, "settings", None), "server", None),
+            "permission_timeout_seconds",
+            300,
+        )
         started = await handoff.start(task_id, request)
         state = await handoff.wait(started, cap=float(timeout) * _WAIT_PERMISSION_TIMEOUTS)
 
