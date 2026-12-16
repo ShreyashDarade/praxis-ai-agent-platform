@@ -534,3 +534,144 @@ async def test_hooks_cannot_answer_for_the_person_in_a_strict_session(
     # Control: the same hook does answer in an ordinary session.
     exists, calls = await _turn_with_allowing_hook(tmp_path / "plain", None)
     assert not exists and calls == ["delete_file"]
+
+
+def _approval_harness(monkeypatch, *, record, interrupt):
+    import contextlib
+    from types import SimpleNamespace
+
+    from praxis.orchestration import approvals
+
+    row = SimpleNamespace(
+        checklist=[
+            {"content": "a", "status": "in_progress", "reason": None},
+            {"content": "b", "status": "awaiting_approval", "reason": None},
+        ],
+        status="awaiting_approval",
+        pending_input={"kind": "approval", "detail": "step b", "options": None, "step_index": 1},
+    )
+
+    class _Session:
+        async def get(self, model, key):
+            return row
+
+        async def commit(self):
+            return None
+
+    class _Store:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield _Session()
+
+    async def _record(*args, **kwargs):
+        return record
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(approvals, "create_pending_approval", _record)
+    monkeypatch.setattr(approvals, "verify_approval_binding", _noop)
+    monkeypatch.setattr(approvals, "interrupt", interrupt)
+
+    class _Orch(approvals.ApprovalMixin):
+        _approval_ttl_seconds = 60
+        _store = _Store()
+
+        async def _publish_state(self, task):
+            return None
+
+    return _Orch(), row
+
+
+def _must_not_pause(payload):
+    raise AssertionError("a decided step must not pause again")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [True, False])
+async def test_replayed_decided_step_uses_its_record_and_leaves_others_alone(
+    monkeypatch, decision
+) -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from praxis.core.execution_graph import PlanStep
+
+    record = SimpleNamespace(decided_at=datetime.now(UTC), approved=decision)
+    orch, row = _approval_harness(monkeypatch, record=record, interrupt=_must_not_pause)
+    context = SimpleNamespace(principal=Principal(tenant_id="t1", user_id="u1", roles=("admin",)))
+    result = await orch._await_approval("task-1", context, 0, PlanStep(skill_name="x"), {})
+    assert result is decision
+    # Step 1 is still the one waiting, and the card still shows step 1.
+    assert row.pending_input["step_index"] == 1
+    assert row.status == "awaiting_approval"
+
+
+@pytest.mark.asyncio
+async def test_pending_input_names_the_step_it_is_for(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from praxis.core.execution_graph import PlanStep
+
+    class _Paused(Exception):
+        pass
+
+    def pause(payload):
+        raise _Paused
+
+    record = SimpleNamespace(decided_at=None, approved=None)
+    orch, row = _approval_harness(monkeypatch, record=record, interrupt=pause)
+    row.checklist[0]["status"] = "pending"
+    context = SimpleNamespace(principal=Principal(tenant_id="t1", user_id="u1", roles=("admin",)))
+    with pytest.raises(_Paused):
+        await orch._await_approval("task-1", context, 0, PlanStep(skill_name="x"), {})
+    assert row.pending_input["step_index"] == 0
+
+
+def test_approval_targets_the_step_on_screen() -> None:
+    from types import SimpleNamespace
+
+    from praxis.orchestration.approvals import ApprovalMixin
+
+    both = [{"status": "awaiting_approval"}, {"status": "awaiting_approval"}]
+    task = SimpleNamespace(checklist=both, pending_input={"step_index": 1})
+    assert ApprovalMixin._approval_target(task) == 1
+    # A stale or missing index falls back to the first step that waits.
+    task = SimpleNamespace(
+        checklist=[{"status": "awaiting_approval"}, {"status": "completed"}],
+        pending_input={"step_index": 1},
+    )
+    assert ApprovalMixin._approval_target(task) == 0
+    task = SimpleNamespace(checklist=both, pending_input=None)
+    assert ApprovalMixin._approval_target(task) == 0
+
+
+def test_one_drive_per_task() -> None:
+    from praxis.orchestration.approvals import ApprovalMixin
+
+    class _Orch(ApprovalMixin):
+        pass
+
+    orch = _Orch()
+    with orch._drive_slot("task-1"):
+        with pytest.raises(ValueError, match="still running"):
+            with orch._drive_slot("task-1"):
+                pass
+        with orch._drive_slot("task-2"):
+            pass
+    with orch._drive_slot("task-1"):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_cancel_stops_the_handoff_session(fake_runtime) -> None:
+    from praxis.runtime.server import handoff
+
+    manager = fake_runtime()
+    cancelled: list[bool] = []
+    manager.managed.agent.cancel = lambda: cancelled.append(True)
+    await handoff.start("task-1", "delete it")
+    assert handoff.cancel("task-1") is True
+    assert cancelled == [True]
+    assert manager.managed.prompter.answers[0].allow is False
+    assert handoff.cancel("task-unknown") is False
