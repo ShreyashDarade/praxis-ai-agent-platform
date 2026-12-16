@@ -75,8 +75,13 @@ def _mount_code_api(target: FastAPI) -> None:
     if settings.code_api_workspace:
         overrides = {"server": {"allowed_cwd_roots": [settings.code_api_workspace]}}
     loaded = load_settings(settings.code_api_workspace, overrides=overrides)
+    from praxis.runtime.server import handoff
+
     gate = Depends(require(Permission.CODE_EXECUTE))
-    target.mount("/code", create_code_app(SessionManager(loaded), extra_dependencies=[gate]))
+    manager = SessionManager(loaded)
+    # The same sessions serve Task hand-offs (praxis.skills.run_in_code_session).
+    handoff.set_manager(manager)
+    target.mount("/code", create_code_app(manager, extra_dependencies=[gate]))
     _logger.info("code_api_mounted", workspace=settings.code_api_workspace)
 
 
