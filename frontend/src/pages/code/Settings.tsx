@@ -2,8 +2,8 @@
 // Windows DPAPI), and the tools that reach outside the workspace.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { errorMessage } from "@/api/client";
-import { codeGoogle, codeGoogleConnect, codeGoogleDisconnect, type CodeHost, type CodeSettings, codeBrowser, codeBrowserInstall, codeEditor, codeEditorInstall, codeBrowserSwitch, codeBrowserUninstall, codePatchSettings, codeRemoveKey, codeSetKey, codeSetPlatformModels, codeSettings } from "@/api/endpoints";
+import { ApiError, errorMessage } from "@/api/client";
+import { codeGoogle, codeGoogleConnect, codeGoogleDisconnect, codeModels, type CodeHost, type CodeModels, type CodeSettings, codeBrowser, codeBrowserInstall, codeEditor, codeEditorInstall, codeBrowserSwitch, codeBrowserUninstall, codePatchSettings, codeRemoveKey, codeSetKey, codeSetPlatformModels, codeSettings } from "@/api/endpoints";
 import type { Json } from "@/api/types";
 import { useToast } from "@/components/toast";
 import { Button, CopyButton, ErrorNotice, Notice, PageHeader, SelectField, Skeleton, TextArea, TextField } from "@/components/ui";
@@ -51,12 +51,49 @@ export default function SettingsPage() {
   );
 }
 
+
+const PROVIDER_NAMES: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic" };
+const OTHER = "__other__";
+
+function useModels() {
+  return useQuery({ queryKey: ["code", "models"], queryFn: () => codeModels(), staleTime: 300_000 });
+}
+
+/** A dropdown of the models your keys can use; "Other…" opens a text box for any other ID. */
+function ModelPicker({ label, value, onChange, models, providers, hint }: {
+  label: string; value: string; onChange: (v: string) => void; models: CodeModels | undefined; providers: string[]; hint?: string;
+}) {
+  const groups = providers
+    .map((p) => ({ p, list: models?.providers[p]?.available ? models.providers[p].models : [] }))
+    .filter((g) => g.list.length);
+  const known = groups.some((g) => g.list.some((m) => m.id === value));
+  const [other, setOther] = useState(false);
+  if (!groups.length) {
+    return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false}
+      hint={hint ?? "Add a key under Provider keys to choose from the models it can use."} />;
+  }
+  const showOther = other || (!!value && !known);
+  const options = [
+    ...groups.flatMap((g) => g.list.map((m) => ({ value: m.id, label: groups.length > 1 ? `${PROVIDER_NAMES[g.p] ?? g.p}: ${m.name}` : m.name }))),
+    { value: OTHER, label: "Other…" },
+  ];
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <SelectField label={label} value={showOther ? OTHER : value} options={value ? options : [{ value: "", label: "Choose a model" }, ...options]}
+        hint={hint} onChange={(e) => { if (e.target.value === OTHER) { setOther(true); } else { setOther(false); onChange(e.target.value); } }} />
+      {showOther && <TextField label={`${label}: model ID`} value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false}
+        hint="Any model ID, for example one served by a gateway." />}
+    </div>
+  );
+}
+
 function ModelForm({ data, busy, onSave }: { data: CodeSettings; busy: boolean; onSave: (m: Record<string, Json>) => void }) {
   const [m, setM] = useState({ provider: "", name: "", base_url: "", effort: "", budget: "", region: "", project: "" });
   useEffect(() => {
     setM({ provider: data.model.provider, name: data.model.name, base_url: data.model.base_url ?? "", effort: data.model.effort ?? "", budget: data.model.max_budget_usd?.toString() ?? "", region: data.model.region ?? "", project: data.model.project_id ?? "" });
   }, [data.model]);
   const cloud = m.provider === "bedrock" || m.provider === "vertex";
+  const models = useModels();
   const budget = m.budget.trim() ? Number(m.budget) : null;
   const badBudget = budget !== null && !(budget > 0);
   return (
@@ -69,8 +106,13 @@ function ModelForm({ data, busy, onSave }: { data: CodeSettings; busy: boolean; 
           { value: "bedrock", label: "Claude on AWS Bedrock" }, { value: "vertex", label: "Claude on Google Vertex AI" },
           ...(["openai", "anthropic", "bedrock", "vertex"].includes(data.model.provider) ? [] : [{ value: data.model.provider, label: data.model.provider }]),
         ]} />
-      <TextField label="Model name" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} required
-        hint={m.provider === "bedrock" ? "The Bedrock model ID, for example anthropic.claude-sonnet-5-v1:0" : m.provider === "vertex" ? "The Vertex model ID, for example claude-sonnet-5@20260101" : undefined} />
+      {cloud ? (
+        <TextField label="Model name" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} required
+          hint={m.provider === "bedrock" ? "The Bedrock model ID, for example anthropic.claude-sonnet-5-v1:0" : "The Vertex model ID, for example claude-sonnet-5@20260101"} />
+      ) : (
+        <ModelPicker label="Model name" value={m.name} onChange={(v) => setM({ ...m, name: v })} models={models.data} providers={[m.provider]}
+          hint={models.data?.providers[m.provider]?.error ?? undefined} />
+      )}
       {cloud && (
         <div className="row" style={{ gap: 8 }}>
           <TextField label="Region" value={m.region} onChange={(e) => setM({ ...m, region: e.target.value })} placeholder={m.provider === "bedrock" ? "us-east-1" : "us-east5"} />
@@ -89,11 +131,25 @@ function ModelForm({ data, busy, onSave }: { data: CodeSettings; busy: boolean; 
 
 function KeysCard({ data, onChange }: { data: CodeSettings; onChange: (d: CodeSettings) => void }) {
   const toast = useToast();
+  const qc = useQueryClient();
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [unchecked, setUnchecked] = useState<Record<string, boolean>>({});  // provider not reachable: offer to save anyway
   const save = useMutation({
-    mutationFn: ({ name, key }: { name: string; key: string }) => codeSetKey(name, key),
-    onSuccess: (d, v) => { onChange(d); setDraft((x) => ({ ...x, [v.name]: "" })); toast({ tone: "ok", title: `${KEY_LABELS[v.name] ?? v.name} key saved` }); },
-    onError: (e) => toast({ tone: "bad", title: "Key not saved", detail: errorMessage(e) }),
+    mutationFn: ({ name, key, verify }: { name: string; key: string; verify: boolean }) => codeSetKey(name, key, verify),
+    onSuccess: (d, v) => {
+      onChange(d);
+      setDraft((x) => ({ ...x, [v.name]: "" }));
+      setUnchecked((x) => ({ ...x, [v.name]: false }));
+      qc.invalidateQueries({ queryKey: ["code", "models"] });
+      const n = d.models?.length;
+      toast({ tone: "ok", title: `${KEY_LABELS[v.name] ?? v.name} key saved`,
+        detail: n !== undefined && n !== null ? `It works: ${n} chat model${n === 1 ? "" : "s"} available. Choose one under Model.` : v.verify ? undefined : "Saved without checking." });
+    },
+    onError: (e, v) => {
+      const offline = e instanceof ApiError && e.status === 503;
+      setUnchecked((x) => ({ ...x, [v.name]: offline }));
+      toast({ tone: "bad", title: "Key not saved", detail: errorMessage(e) });
+    },
   });
   const remove = useMutation({ mutationFn: codeRemoveKey, onSuccess: onChange });
   return (
@@ -101,13 +157,16 @@ function KeysCard({ data, onChange }: { data: CodeSettings; onChange: (d: CodeSe
       <h2 className="card-title" id="keys-h">Provider keys</h2>
       <p className="small meta">Keys are encrypted for your Windows account and never shown again after you save them.</p>
       {data.keys.map((k) => (
-        <form key={k.name} className="key-row" onSubmit={(e) => { e.preventDefault(); save.mutate({ name: k.name, key: draft[k.name] ?? "" }); }}>
+        <form key={k.name} className="key-row" onSubmit={(e) => { e.preventDefault(); save.mutate({ name: k.name, key: draft[k.name] ?? "", verify: true }); }}>
           <TextField type="password" autoComplete="off" label={KEY_LABELS[k.name] ?? k.name}
             hint={k.stored ? `Saved (${k.hint})` : k.in_environment ? `Set by the ${k.env} environment variable` : "Not set"}
             value={draft[k.name] ?? ""} onChange={(e) => setDraft({ ...draft, [k.name]: e.target.value })} placeholder={k.stored ? "Paste a new key to replace it" : "Paste key"} />
           <div className="row" style={{ gap: 6 }}>
             <Button size="sm" type="submit" disabled={!(draft[k.name] ?? "").trim()} busy={save.isPending && save.variables?.name === k.name}>Save key</Button>
-            {k.stored && <Button size="sm" variant="quiet" onClick={() => remove.mutate(k.name)}>Remove</Button>}
+            {unchecked[k.name] && (draft[k.name] ?? "").trim() && (
+              <Button size="sm" variant="quiet" onClick={() => save.mutate({ name: k.name, key: draft[k.name] ?? "", verify: false })}>Save without checking</Button>
+            )}
+            {k.stored && <Button size="sm" variant="quiet" onClick={() => remove.mutate(k.name, { onSuccess: () => qc.invalidateQueries({ queryKey: ["code", "models"] }) })}>Remove</Button>}
           </div>
         </form>
       ))}
@@ -276,6 +335,7 @@ function PlatformModelsCard({ data, onChange }: { data: CodeSettings; onChange: 
   const toast = useToast();
   // An older server has no platform models: show nothing rather than fail.
   const pm = data.platform_models ?? { available: false };
+  const available = useModels();
   const [models, setModels] = useState<Record<string, string>>(pm.models ?? {});
   useEffect(() => setModels(pm.models ?? {}), [pm.models]);
   const save = useMutation({
@@ -290,9 +350,10 @@ function PlatformModelsCard({ data, onChange }: { data: CodeSettings; onChange: 
       <h2 className="card-title" id="pm-h">Models for tasks and agents</h2>
       <p className="small meta">Tasks, conversations and agents choose a model for each kind of work. Each model needs its provider's key below: gpt- and o3 names use OpenAI, claude- uses Anthropic, bedrock/&lt;model id&gt; uses AWS Bedrock and vertex/&lt;model id&gt; uses Google Vertex AI.</p>
       {Object.keys(models).map((purpose) => (
-        <TextField key={purpose} label={PURPOSE_LABELS[purpose] ?? purpose} value={models[purpose]} spellCheck={false}
+        <ModelPicker key={purpose} label={PURPOSE_LABELS[purpose] ?? purpose} value={models[purpose]} models={available.data}
+          providers={["openai", "anthropic"]}
           hint={pm.defaults && models[purpose] !== pm.defaults[purpose] ? `Default: ${pm.defaults[purpose]}` : undefined}
-          onChange={(e) => setModels({ ...models, [purpose]: e.target.value })} />
+          onChange={(v) => setModels({ ...models, [purpose]: v })} />
       ))}
       <div className="row" style={{ gap: 8 }}>
         <Button size="sm" variant="primary" type="submit" busy={save.isPending}>Save models</Button>
