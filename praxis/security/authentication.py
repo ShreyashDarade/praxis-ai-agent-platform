@@ -102,3 +102,4 @@ def extract_credential(api_key_header: str | None, authorization_header: str | N
         if len(parts) == 2 and parts[0].lower() == "bearer":
             return parts[1].strip()
     return None
+
