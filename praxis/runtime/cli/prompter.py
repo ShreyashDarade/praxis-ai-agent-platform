@@ -69,3 +69,4 @@ class TerminalPrompter(Prompter):
         except (EOFError, KeyboardInterrupt):
             return Answer(False, message="")
         return Answer(bool(answers), message=json.dumps(answers))
+

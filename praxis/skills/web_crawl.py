@@ -55,3 +55,4 @@ class WebCrawlSkill(Skill):
 
 if web_tools_enabled():
     register_skill(WebCrawlSkill())
+

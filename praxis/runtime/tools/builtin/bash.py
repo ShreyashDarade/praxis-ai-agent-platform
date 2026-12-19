@@ -133,3 +133,4 @@ async def _run_sandboxed(command: str, ctx: ToolContext, timeout: float) -> Tool
     if proc.returncode != 0:
         return ToolOutput(f"exit code {proc.returncode}\n{text}", is_error=True, metadata=meta)
     return ToolOutput(text, metadata=meta)
+
