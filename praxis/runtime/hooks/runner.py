@@ -365,3 +365,4 @@ async def _exec_args(args: list[str], cwd: Path, stdin: bytes, timeout: float) -
     code = proc.returncode or 0
     text = (err if code == 2 else out).decode("utf-8", errors="replace")
     return _ExecResult(code, text)
+
