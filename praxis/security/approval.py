@@ -234,3 +234,4 @@ async def verify_approval_binding(
             actual_hash=actual_hash,
         )
     return record
+

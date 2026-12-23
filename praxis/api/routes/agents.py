@@ -165,3 +165,4 @@ async def delete_agent(
     if not await custom.delete_spec(principal.tenant_id, name):
         raise HTTPException(status_code=404, detail=f"no custom agent named '{name}'")
     return {"deleted": name}
+
