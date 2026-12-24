@@ -240,4 +240,3 @@ for _spec in SPECS:
         },
     )
     register_tool(_cls)
-
