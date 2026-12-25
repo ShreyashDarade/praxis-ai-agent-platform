@@ -59,3 +59,4 @@ class Scheduler:
     @property
     def running(self) -> bool:
         return self._scheduler.running
+
