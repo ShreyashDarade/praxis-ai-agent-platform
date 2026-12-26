@@ -291,3 +291,4 @@ async def _complete_openai(
         tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
         tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
     )
+

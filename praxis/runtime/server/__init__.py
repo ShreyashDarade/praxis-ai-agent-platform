@@ -5,4 +5,3 @@ from praxis.runtime.server.manager import SessionManager
 from praxis.runtime.server.stdio import serve_stdio
 
 __all__ = ["SessionManager", "serve_http", "serve_stdio"]
-

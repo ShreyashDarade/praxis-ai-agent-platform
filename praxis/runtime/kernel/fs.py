@@ -60,3 +60,4 @@ def is_inside(path: Path, root: Path) -> bool:
 def as_posix_text(raw: str) -> str:
     """Forward-slash form of a path string, for rule matching that works on Windows too."""
     return raw.replace("\\", "/")
+

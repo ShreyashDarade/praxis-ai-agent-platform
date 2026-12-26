@@ -117,4 +117,3 @@ class AnthropicModel(ModelClient):
             usage=Usage(final.usage.input_tokens, final.usage.output_tokens),
             stop_reason=stop,
         )
-
